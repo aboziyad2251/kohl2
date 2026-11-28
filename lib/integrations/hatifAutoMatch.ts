@@ -1,3 +1,4 @@
+import { runHatifAiResponder } from '@/lib/integrations/hatifAiResponder';
 import { adminClient } from '@/lib/portal/server';
 import { sendHatifWhatsAppText } from '@/lib/integrations/hatif';
 
@@ -97,6 +98,7 @@ export async function runHatifAutoMatch(params: {
   phone?: string;
   kind?: string;
 }) {
+  await runHatifAiResponder(params).catch((err) => console.error('hatifAiResponder error:', err));
   const intent = parseHatifIntent(params.notes);
   if (intent.isMediaOnly || intent.isNegotiationOrFollowup) {
     return { matched: 0, skipped: 'non_inquiry_message' };
@@ -270,7 +272,7 @@ export async function runHatifAutoMatch(params: {
   // Auto-reply ONLY when explicitly enabled AND top match >= 75% (district + type confirmed)
   let autoReplySent = false;
   if (
-    process.env.HATIF_AUTO_REPLY_ENABLED === 'true' &&
+    process.env.HATIF_AUTO_REPLY_ENABLED === 'true' && !(process.env.GEMINI_API_KEY || '').trim() &&
     params.kind === 'WHATSAPP' &&
     params.phone &&
     scored[0].score >= 75
