@@ -23,10 +23,23 @@ interface ParsedIntent {
   rooms: number | null;
   budget: number | null;
   rawNorm: string;
+  isNegotiationOrFollowup: boolean;
+  isMediaOnly: boolean;
 }
 
 function parseHatifIntent(text: string): ParsedIntent {
-  const n = normAr(text);
+  // Strip metadata footer lines added by normalizeHatifEvent
+  const bodyOnly = (text || '')
+    .split('\n')
+    .filter((line) => !/^(نوع الرسالة:|مدة المكالمة:)/.test(line.trim()))
+    .join('\n')
+    .trim();
+
+  const n = normAr(bodyOnly);
+  const isMediaOnly = bodyOnly.length < 10;
+  const isNegotiationOrFollowup =
+    /(تفاوض|كلموني|اتصلوا|ما اتفقنا|ما تفقنا|عقد الكتروني|المستاجر|بكره|ان شاء الله|انشالله|وينكم|لا يوجد اي رد|مدخل واحد)/.test(n);
+
   let purpose: 'rent' | 'sale' | null = null;
   if (/(ايجار|استئجار|مستاجر|اجار|مفروش|شهري|سنوي|يومي|استديو|استوديو)/.test(n)) {
     purpose = 'rent';
@@ -61,7 +74,20 @@ function parseHatifIntent(text: string): ParsedIntent {
     budget = parseInt(plainNum[1], 10);
   }
 
-  return { purpose, propertyTypes, rooms, budget, rawNorm: n };
+  // Infer purpose from budget magnitude if not explicitly stated
+  if (!purpose && budget !== null) {
+    purpose = budget >= 300_000 ? 'sale' : 'rent';
+  }
+
+  return { purpose, propertyTypes, rooms, budget, rawNorm: n, isNegotiationOrFollowup, isMediaOnly };
+}
+
+function inferPropertyPurpose(p: Record<string, unknown>): 'rent' | 'sale' {
+  const txt = normAr(`${p.property_name || ''} ${p.property_type || ''} ${p.property_kind || ''} ${p.price_period || ''} ${p.notes || ''}`);
+  if (/(ايجار|سنوي|شهري|يومي|مفروش|استديو|استوديو)/.test(txt)) return 'rent';
+  if (/(بيع|للبيع|تمليك)/.test(txt)) return 'sale';
+  const price = Number(p.price ?? 0);
+  return price > 0 && price < 300_000 ? 'rent' : 'sale';
 }
 
 export async function runHatifAutoMatch(params: {
@@ -72,8 +98,11 @@ export async function runHatifAutoMatch(params: {
   kind?: string;
 }) {
   const intent = parseHatifIntent(params.notes);
-  const client = adminClient();
+  if (intent.isMediaOnly || intent.isNegotiationOrFollowup) {
+    return { matched: 0, skipped: 'non_inquiry_message' };
+  }
 
+  const client = adminClient();
   const { data: properties, error: propErr } = await client
     .from('properties')
     .select('id, property_name, property_type, property_kind, city, district, price, price_period, rooms, rooms_count, status, notes')
@@ -81,7 +110,6 @@ export async function runHatifAutoMatch(params: {
 
   if (propErr || !properties || properties.length === 0) return { matched: 0 };
 
-  // Detect any city/district mentioned in the message that matches our portfolio
   const mentionedDistricts = new Set<string>();
   const mentionedCities = new Set<string>();
   for (const p of properties) {
@@ -95,18 +123,20 @@ export async function runHatifAutoMatch(params: {
     }
   }
 
-  // Skip casual messages with no real-estate intent
-  const hasIntent =
-    intent.purpose !== null ||
+  // Require at least a property type OR a location to consider it a property search
+  const hasRealSearchCriteria =
     intent.propertyTypes.length > 0 ||
     mentionedDistricts.size > 0 ||
-    mentionedCities.size > 0 ||
-    intent.budget !== null;
-  if (!hasIntent) return { matched: 0, skipped: 'no_intent' };
+    mentionedCities.size > 0;
+  if (!hasRealSearchCriteria) return { matched: 0, skipped: 'insufficient_criteria' };
 
-  // Score each available property
   const scored = properties
     .filter((p) => !/(مباع|مؤجر|محجوز|sold|rented|archived)/i.test(String(p.status || '')))
+    .filter((p) => {
+      // Hard filter: never cross-match sale vs rent
+      if (!intent.purpose) return true;
+      return inferPropertyPurpose(p) === intent.purpose;
+    })
     .map((p) => {
       let score = 0;
       const reasons: string[] = [];
@@ -118,69 +148,64 @@ export async function runHatifAutoMatch(params: {
       const pRooms = Number(p.rooms ?? p.rooms_count ?? 0) || null;
       const pPrice = Number(p.price ?? 0) || null;
 
-      // 1. Location (35 pts)
+      // 1. Location (40 pts — awarded only on actual match)
       if (mentionedDistricts.size > 0) {
         const hit = Array.from(mentionedDistricts).some((d) => stripAl(normAr(d)) === pDistrict || pText.includes(stripAl(normAr(d))));
-        if (hit) { score += 35; reasons.push(`تطابق الحي (${p.district || 'مذكور'})`); }
+        if (hit) { score += 40; reasons.push(`تطابق الحي (${p.district || 'مذكور'})`); }
         else gaps.push(`الحي مختلف (${p.district || 'غير محدد'})`);
       } else if (mentionedCities.size > 0) {
         const hit = Array.from(mentionedCities).some((c) => stripAl(normAr(c)) === pCity);
         if (hit) { score += 25; reasons.push(`تطابق المدينة (${p.city})`); }
-      } else {
-        score += 15;
       }
 
-      // 2. Property type (30 pts)
+      // 2. Property type (35 pts — awarded only on actual match)
       if (intent.propertyTypes.length > 0) {
         const hit = intent.propertyTypes.some((t) => pText.includes(stripAl(normAr(t))));
-        if (hit) { score += 30; reasons.push(`تطابق نوع العقار (${intent.propertyTypes[0]})`); }
+        if (hit) { score += 35; reasons.push(`تطابق نوع العقار (${intent.propertyTypes[0]})`); }
         else gaps.push(`نوع العقار مختلف (${p.property_type || 'غير محدد'})`);
-      } else {
-        score += 15;
       }
 
-      // 3. Rooms (15 pts)
+      // 3. Rooms (10 pts)
       if (intent.rooms && pRooms) {
         if (pRooms >= intent.rooms && pRooms <= intent.rooms + 1) {
-          score += 15; reasons.push(`عدد الغرف مناسب (${pRooms})`);
+          score += 10; reasons.push(`عدد الغرف مناسب (${pRooms})`);
         } else {
           gaps.push(`الغرف: ${pRooms} مقابل المطلوب ${intent.rooms}`);
         }
-      } else {
-        score += 8;
       }
 
-      // 4. Budget (20 pts)
+      // 4. Budget (15 pts)
       if (intent.budget && pPrice) {
         const diffRatio = Math.abs(pPrice - intent.budget) / intent.budget;
-        if (pPrice <= intent.budget) { score += 20; reasons.push(`السعر ضمن الميزانية (${pPrice.toLocaleString()} ر.س)`); }
-        else if (diffRatio <= 0.15) { score += 14; reasons.push(`السعر قريب من الميزانية (${pPrice.toLocaleString()} ر.س)`); }
-        else gaps.push(`السعر أعلى من الميزانية (${pPrice.toLocaleString()} ر.س)`);
-      } else {
-        score += 10;
+        if (pPrice <= intent.budget && pPrice >= intent.budget * 0.5) {
+          score += 15; reasons.push(`السعر ضمن الميزانية (${pPrice.toLocaleString()} ر.س)`);
+        } else if (diffRatio <= 0.15) {
+          score += 10; reasons.push(`السعر قريب من الميزانية (${pPrice.toLocaleString()} ر.س)`);
+        } else {
+          gaps.push(`السعر خارج النطاق (${pPrice.toLocaleString()} ر.س)`);
+        }
       }
 
       const finalScore = Math.min(100, Math.round(score));
       const tier =
         finalScore >= 80
           ? 'qualified_ready_for_viewing'
-          : finalScore >= 50
+          : finalScore >= 55
           ? 'needs_review_or_negotiation'
           : 'needs_realignment_or_alternatives';
       const labelAr =
         finalScore >= 80
           ? 'مؤهلة بقوة وجاهزة للمعاينة'
-          : finalScore >= 50
+          : finalScore >= 55
           ? 'تحتاج مراجعة أو تفاوض'
           : 'تحتاج بدائل';
 
       return { p, score: finalScore, tier, labelAr, reasons, gaps };
     })
-    .filter((x) => x.score >= 45)
+    .filter((x) => x.score >= 55 && x.reasons.length > 0)
     .sort((a, b) => b.score - a.score)
     .slice(0, 3);
 
-  // Update empty lead fields without overwriting manual edits
   const { data: leadRow } = await client
     .from('crm_leads')
     .select('lead_type, preferred_property_type, preferred_district, preferred_city, budget_max')
@@ -211,7 +236,6 @@ export async function runHatifAutoMatch(params: {
 
   if (scored.length === 0) return { matched: 0 };
 
-  // Save evaluations into opportunity_match_evaluations
   const evalRows = scored.map((m) => ({
     opportunity_source: 'crm_lead',
     opportunity_id: params.leadId,
@@ -228,7 +252,6 @@ export async function runHatifAutoMatch(params: {
     .from('opportunity_match_evaluations')
     .upsert(evalRows, { onConflict: 'opportunity_source,opportunity_id,property_id' });
 
-  // Add a clean Arabic recommendation activity in CRM for staff
   const lines = scored.map(
     (m, i) =>
       `${i + 1}) ${m.p.property_name || 'عقار'} — ${m.p.district || m.p.city || 'غير محدد'} | السعر: ${m.p.price ? Number(m.p.price).toLocaleString() + ' ر.س' : 'غير محدد'} | التطابق: ${m.score}% (${m.reasons.join('، ') || m.labelAr})`
@@ -244,21 +267,21 @@ export async function runHatifAutoMatch(params: {
     created_by_name: 'محرك المطابقة الآلي · هاتف',
   });
 
-  // Optional WhatsApp Auto-Reply via Hatif (controlled by HATIF_AUTO_REPLY_ENABLED=true)
+  // Auto-reply ONLY when explicitly enabled AND top match >= 75% (district + type confirmed)
   let autoReplySent = false;
   if (
     process.env.HATIF_AUTO_REPLY_ENABLED === 'true' &&
     params.kind === 'WHATSAPP' &&
     params.phone &&
-    scored[0].score >= 55
+    scored[0].score >= 75
   ) {
-    const sixHoursAgo = new Date(Date.now() - 6 * 60 * 60 * 1000).toISOString();
+    const cooldownAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
     const { data: recentReply } = await client
       .from('crm_activities')
       .select('id')
       .eq('lead_id', params.leadId)
       .eq('created_by_name', 'رد آلي · هاتف')
-      .gte('created_at', sixHoursAgo)
+      .gte('created_at', cooldownAgo)
       .limit(1);
 
     if (!recentReply || recentReply.length === 0) {
