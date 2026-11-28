@@ -51,16 +51,27 @@ export async function runHatifAiResponder(params: {
   // 2. Load available properties from live inventory
   const { data: props } = await client
     .from('properties')
-    .select('property_name, property_type, city, district, price, price_period, rooms, rooms_count, status')
+    .select('property_name, property_type, property_kind, city, district, price, price_period, rooms, rooms_count, status, map_purposes')
     .limit(40);
 
   const availableProps = (props || [])
     .filter((p) => !/(مباع|مؤجر|محجوز|sold|rented|archived)/i.test(String(p.status || '')))
     .map((p, i) => {
-      const rooms = p.rooms ?? p.rooms_count ?? '-';
-      const price = p.price ? `${Number(p.price).toLocaleString()} ر.س` : 'غير محدد';
-      const period = p.price_period || (Number(p.price || 0) > 0 && Number(p.price || 0) < 300000 ? 'إيجار' : 'بيع');
-      return `${i + 1}. ${p.property_name || p.property_type || 'عقار'} | الحي: ${p.district || p.city || 'جدة'} | الغرف: ${rooms} | السعر: ${price} (${period})`;
+      const rooms = p.rooms ?? p.rooms_count ?? 'غير محدد';
+      const numPrice = Number(p.price || 0);
+      const price = numPrice > 0 ? `${numPrice.toLocaleString()} ر.س` : 'غير محدد';
+      const purposes = Array.isArray(p.map_purposes) ? p.map_purposes.map((x: string) => String(x).toUpperCase()) : [];
+      const kind = String(p.property_kind || p.property_type || '').toUpperCase();
+      let purposeLabel = 'غير محدد';
+      if (purposes.includes('SALE') && purposes.includes('RENT')) purposeLabel = 'بيع وإيجار';
+      else if (purposes.includes('SALE')) purposeLabel = 'بيع';
+      else if (purposes.includes('RENT')) purposeLabel = 'إيجار';
+      else if (kind === 'LAND') purposeLabel = 'بيع';
+      else if (p.price_period) purposeLabel = String(p.price_period);
+      else if (numPrice > 0) purposeLabel = numPrice < 300000 ? 'إيجار' : 'بيع';
+
+      const loc = p.district ? `${p.district} - ${p.city || 'جدة'}` : (p.city || 'غير محدد');
+      return `${i + 1}. ${p.property_name || 'عقار'} | الغرض: ${purposeLabel} | النوع: ${kind || 'غير محدد'} | الموقع: ${loc} | الغرف: ${rooms} | السعر: ${price}`;
     })
     .join('\n');
 
@@ -68,7 +79,7 @@ export async function runHatifAiResponder(params: {
     'أنت مساعد واتساب ذكي لمكتب "كحل العقارية" في جدة، السعودية.',
     'تحدث بلهجة سعودية مهذبة ومختصرة وواضحة (بحد أقصى 4-6 أسطر).',
     'القواعد الصارمة:',
-    '1. لا تخلط أبداً بين البيع والإيجار. إذا طلب العميل شراء أو ذكر ميزانية فوق 300 ألف ريال، لا تقترح عقار إيجار أبداً.',
+    '1. التزم حرفياً بحقل (الغرض: بيع / إيجار) لكل عقار. إذا طلب العميل شراء، لا تقترح أي عقار غرضه (إيجار) أو (غير محدد) أبداً. وإذا طلب إيجاراً، لا تقترح أي عقار غرضه (بيع) أبداً. ولا تخترع أي حي أو سعر غير موجود في القائمة.',
     '2. إذا كانت رسالة العميل تفاوضاً على سعر، شكوى، متابعة عقد، أو رسالة صوتية/صورة/فيديو بدون نص واضح، اعتذر بلطف وأخبره أن مستشارنا العقاري سيتواصل معه فوراً دون اقتراح عقارات عشوائية.',
     '3. إذا سأل عن عقار، رشح فقط العقارات المطابقة فعلياً من القائمة أدناه (بحد أقصى 3 عقارات). إذا لم يوجد مطابق، اسأله عن الحي والميزانية وعدد الغرف.',
     '4. إذا كانت الرسالة تحية فقط (السلام عليكم / هلا / مرحباً)، رحب به واسأله كيف تقدر تخدمه (شراء أو إيجار، والحي المطلوب).',
