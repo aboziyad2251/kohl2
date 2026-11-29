@@ -16,6 +16,80 @@ function isWhitelistedTestNumber(phone?: string | null): boolean {
     .some((allowed) => target.endsWith(allowed) || allowed.endsWith(target));
 }
 
+interface ShiftEmployee {
+  name: 'Orjwan' | 'Mohammed';
+  crmName: string;
+  employeeId: string | null;
+  phone: string;
+}
+
+function getRiyadhScheduleState(now: Date = new Date()): {
+  active: boolean;
+  weekday: string;
+  hour: number;
+  shift: ShiftEmployee | null;
+} {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Riyadh',
+    weekday: 'short',
+    hour: '2-digit',
+    hour12: false,
+  }).formatToParts(now);
+
+  const weekday = parts.find((p) => p.type === 'weekday')?.value || '';
+  const hourRaw = Number(parts.find((p) => p.type === 'hour')?.value ?? '0');
+  const hour = hourRaw === 24 ? 0 : hourRaw;
+
+  // Friday (00:00 - 23:59): COMPLETELY OFF
+  if (weekday === 'Fri') {
+    return { active: false, weekday, hour, shift: null };
+  }
+
+  // Sat-Thu Off Hours (23:00 - 09:59): DEACTIVATED
+  if (hour < 10 || hour >= 23) {
+    return { active: false, weekday, hour, shift: null };
+  }
+
+  // Morning Shift (10:00 - 16:59): Orjwan
+  if (hour >= 10 && hour < 17) {
+    return {
+      active: true,
+      weekday,
+      hour,
+      shift: {
+        name: 'Orjwan',
+        crmName: 'أرجوان إبراهيم سخاخني',
+        employeeId: '78179426-a303-4aea-9563-640606b51cb2',
+        phone: '966549089049',
+      },
+    };
+  }
+
+  // Evening Shift (17:00 - 22:59): Mohammed
+  return {
+    active: true,
+    weekday,
+    hour,
+    shift: {
+      name: 'Mohammed',
+      crmName: 'Mohammed Abotargah',
+      employeeId: null,
+      phone: '966530656998',
+    },
+  };
+}
+
+interface AiRoutingDecision {
+  status: 'active' | 'deactivated';
+  action: 'ignore' | 'reply_only' | 'escalate_and_reply';
+  assigned_employee: {
+    name: 'Orjwan' | 'Mohammed' | null;
+    phone: string | null;
+  };
+  customer_reply: string;
+  employee_reminder: string;
+}
+
 export async function runHatifAiResponder(params: {
   leadId: string;
   leadName: string;
@@ -25,13 +99,24 @@ export async function runHatifAiResponder(params: {
 }) {
   if (params.kind !== 'WHATSAPP') return { skipped: 'not_whatsapp' };
 
+  // 1. Strict Operating Schedule Gate (Asia/Riyadh)
+  const schedule = getRiyadhScheduleState();
+  if (!schedule.active || !schedule.shift) {
+    return {
+      status: 'deactivated',
+      action: 'ignore',
+      reason: `outside_operating_hours_${schedule.weekday}_${schedule.hour}`,
+    };
+  }
+
   const apiKey = (process.env.GEMINI_API_KEY || '').trim();
   if (!apiKey) return { skipped: 'missing_gemini_key' };
 
   const model = (process.env.HATIF_AI_MODEL || 'gemini-flash-lite-latest').trim();
   const client = adminClient();
+  const onDuty = schedule.shift;
 
-  // 1. Load last 8 conversation turns for full context
+  // 2. Load last 8 conversation turns for context
   const { data: history } = await client
     .from('crm_activities')
     .select('created_at, activity_type, created_by_name, notes')
@@ -48,7 +133,7 @@ export async function runHatifAiResponder(params: {
     })
     .join('\n');
 
-  // 2. Load available properties from live inventory
+  // 3. Load live available properties with strict Sale/Rent classification
   const { data: props } = await client
     .from('properties')
     .select('property_name, property_type, property_kind, city, district, price, price_period, rooms, rooms_count, status, map_purposes')
@@ -76,25 +161,36 @@ export async function runHatifAiResponder(params: {
     .join('\n');
 
   const systemPrompt = [
-    'أنت مساعد واتساب ذكي لمكتب "كحل العقارية" في جدة، السعودية.',
-    'تحدث بلهجة سعودية مهذبة ومختصرة وواضحة (بحد أقصى 4-6 أسطر).',
-    'القواعد الصارمة:',
-    '1. التزم حرفياً بحقل (الغرض: بيع / إيجار) لكل عقار. إذا طلب العميل شراء، لا تقترح أي عقار غرضه (إيجار) أو (غير محدد) أبداً. وإذا طلب إيجاراً، لا تقترح أي عقار غرضه (بيع) أبداً. ولا تخترع أي حي أو سعر غير موجود في القائمة.',
-    '2. إذا كانت رسالة العميل تفاوضاً على سعر، شكوى، متابعة عقد، أو رسالة صوتية/صورة/فيديو بدون نص واضح، اعتذر بلطف وأخبره أن مستشارنا العقاري سيتواصل معه فوراً دون اقتراح عقارات عشوائية.',
-    '3. إذا سأل عن عقار، رشح فقط العقارات المطابقة فعلياً من القائمة أدناه (بحد أقصى 3 عقارات). إذا لم يوجد مطابق، اسأله عن الحي والميزانية وعدد الغرف.',
-    '4. إذا كانت الرسالة تحية فقط (السلام عليكم / هلا / مرحباً)، رحب به واسأله كيف تقدر تخدمه (شراء أو إيجار، والحي المطلوب).',
+    'You are an AI Customer Service & Lead Routing Assistant for Kohl Real Estate (كحل العقارية) in Jeddah, Saudi Arabia.',
+    'Reply to the customer in polite, concise Saudi Arabic (max 4-6 lines).',
+    `Current shift status: ACTIVE (Asia/Riyadh ${schedule.weekday} ${String(schedule.hour).padStart(2, '0')}:00).`,
+    `On-duty employee right now: ${onDuty.name} (${onDuty.phone}).`,
     '',
-    'العقارات المتاحة حالياً:',
+    'STRICT PROPERTY RULES:',
+    '1. Follow the exact (الغرض: بيع / إيجار) field. Never suggest RENT or unspecified properties to a buyer, and never suggest SALE properties to a renter. Never invent prices or districts.',
+    '2. Suggest at most 3 matching properties from the list below. If none match, ask for district, budget, and rooms.',
+    '',
+    'WHEN TO ESCALATE (action = "escalate_and_reply"):',
+    '1. Customer explicitly asks to speak to a human, consultant, or specific employee.',
+    '2. Customer wants to book a viewing, negotiate price, close a deal, or has a complex/urgent request (or sent media/voice without clear text).',
+    '3. Customer expresses frustration or requests a callback.',
+    'Otherwise use action = "reply_only" (and leave employee_reminder as empty string "").',
+    '',
+    'OUTPUT FORMAT (VALID JSON ONLY):',
+    '{"status":"active","action":"reply_only|escalate_and_reply","assigned_employee":{"name":"Orjwan|Mohammed|null","phone":"966549089049|966530656998|null"},"customer_reply":"...","employee_reminder":"..."}',
+    '',
+    'Available properties:',
     availableProps || 'لا توجد عقارات متاحة حالياً.',
   ].join('\n');
 
   const userPrompt = [
-    'سجل المحادثة السابقة:',
+    `Customer Name: ${params.leadName}`,
+    `Customer Phone: ${params.phone || 'غير معروف'}`,
+    '',
+    'Recent conversation:',
     conversationContext || 'لا يوجد سجل سابق.',
     '',
-    `رسالة العميل الأخيرة: ${params.notes}`,
-    '',
-    'اكتب الرد المناسب مباشرة لإرساله على واتساب بدون أي مقدمات أو شرح:',
+    `Latest customer message: ${params.notes}`,
   ].join('\n');
 
   const resp = await fetch(
@@ -105,6 +201,7 @@ export async function runHatifAiResponder(params: {
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPrompt }] },
         contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+        generationConfig: { responseMimeType: 'application/json' },
       }),
       signal: AbortSignal.timeout(15000),
     }
@@ -116,10 +213,33 @@ export async function runHatifAiResponder(params: {
   }
 
   const data = await resp.json();
-  const replyText = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-  if (!replyText) return { skipped: 'empty_ai_reply' };
+  const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+  if (!rawText) return { skipped: 'empty_ai_reply' };
 
-  // Strict safety gate: send live ONLY if global auto-reply is explicitly true OR sender is in HATIF_AI_TEST_NUMBERS
+  let decision: AiRoutingDecision;
+  try {
+    decision = JSON.parse(rawText);
+  } catch {
+    console.error('hatifAiResponder invalid JSON:', rawText.slice(0, 200));
+    return { error: 'invalid_ai_json' };
+  }
+
+  if (decision.action === 'ignore' || !decision.customer_reply?.trim()) {
+    return { status: decision.status || 'active', action: 'ignore' };
+  }
+
+  const replyText = decision.customer_reply.trim();
+  const shouldEscalate = decision.action === 'escalate_and_reply';
+  const reminderText = (decision.employee_reminder || '').trim();
+
+  // Assign lead in CRM on escalation
+  if (shouldEscalate) {
+    const leadPatch: Record<string, unknown> = { assigned_agent_name: onDuty.crmName };
+    if (onDuty.employeeId) leadPatch.assigned_agent_id = onDuty.employeeId;
+    await client.from('crm_leads').update(leadPatch).eq('id', params.leadId);
+  }
+
+  // Strict safety gate: live WhatsApp send ONLY if global auto-reply is true OR sender is in HATIF_AI_TEST_NUMBERS
   const canSendLive =
     (process.env.HATIF_AUTO_REPLY_ENABLED === 'true' || isWhitelistedTestNumber(params.phone)) &&
     Boolean(params.phone);
@@ -134,25 +254,46 @@ export async function runHatifAiResponder(params: {
       lead_id: params.leadId,
       lead_or_client_name: params.leadName,
       activity_type: 'WHATSAPP',
-      title: 'رد آلي ذكي عبر هاتف AI',
+      title: shouldEscalate ? `رد آلي + تحويل إلى ${onDuty.name}` : 'رد آلي ذكي عبر هاتف AI',
       notes: replyText,
       due_date: new Date().toISOString().slice(0, 10),
       status: 'COMPLETED',
       created_by_name: 'رد آلي · هاتف AI',
     });
-    return { sent: true, mode: 'live' };
+
+    if (shouldEscalate && reminderText) {
+      await sendHatifWhatsAppText({
+        toNumber: onDuty.phone,
+        text: `🔔 تنبيه متابعة عميل (${onDuty.name})\n${reminderText}`,
+        openConversation: false,
+      }).catch((err) => console.error('hatifAiResponder employee alert error:', err));
+
+      await client.from('crm_activities').insert({
+        lead_id: params.leadId,
+        lead_or_client_name: params.leadName,
+        activity_type: 'NOTE',
+        title: `تنبيه تحويل للمستشار: ${onDuty.crmName}`,
+        notes: reminderText,
+        due_date: new Date().toISOString().slice(0, 10),
+        status: 'PENDING',
+        created_by_name: 'توجيه ذكي · هاتف AI',
+      });
+    }
+    return { sent: true, mode: 'live', action: decision.action, assigned: shouldEscalate ? onDuty.name : null };
   }
 
-  // Default safe mode: save suggested reply in CRM without sending to customer
+  // Safe Draft-Only mode for non-whitelisted customers
   await client.from('crm_activities').insert({
     lead_id: params.leadId,
     lead_or_client_name: params.leadName,
     activity_type: 'NOTE',
-    title: 'مسودة رد ذكي · هاتف AI (لم يُرسل)',
-    notes: replyText,
+    title: shouldEscalate
+      ? `مسودة رد + تحويل مقترح إلى ${onDuty.name} (لم يُرسل)`
+      : 'مسودة رد ذكي · هاتف AI (لم يُرسل)',
+    notes: shouldEscalate && reminderText ? `${replyText}\n\n---\nتنبيه الموظف المقترح:\n${reminderText}` : replyText,
     due_date: new Date().toISOString().slice(0, 10),
     status: 'PENDING',
     created_by_name: 'مساعد هاتف AI (مسودة)',
   });
-  return { sent: false, mode: 'draft' };
+  return { sent: false, mode: 'draft', action: decision.action, assigned: shouldEscalate ? onDuty.name : null };
 }
