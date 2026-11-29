@@ -83,6 +83,38 @@ export default function OwnershipPropertiesPage() {
 
   // Search
   const [searchQuery, setSearchQuery] = useState('');
+  const normPropSearch = (v?: string | number | null) =>
+    String(v ?? '')
+      .normalize('NFKD')
+      .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+      .replace(/[أإآٱ]/g, 'ا')
+      .replace(/ى/g, 'ي')
+      .replace(/ة/g, 'ه')
+      .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+      .toLowerCase()
+      .trim();
+
+  const filteredProperties = properties.filter((prop) => {
+    const q = normPropSearch(searchQuery);
+    if (!q) return true;
+    const p = prop as unknown as Record<string, unknown>;
+    const haystack = normPropSearch([
+      prop.title,
+      p.property_name,
+      prop.city,
+      p.district,
+      prop.address,
+      p.deed_number,
+      p.property_code,
+      p.building_name,
+      p.unit_number,
+      p.property_type,
+      p.property_kind,
+      p.notes,
+      propertyLocation(prop),
+    ].filter(Boolean).join(' '));
+    return q.split(/\s+/).every((word) => haystack.includes(word));
+  });
 
   // Workflow Modal States
   const [isAddDocPropModalOpen, setIsAddDocPropModalOpen] = useDraftState('ui:isAddDocPropModalOpen', false);
@@ -297,8 +329,39 @@ export default function OwnershipPropertiesPage() {
       {/* TAB 1: PROPERTIES REGISTRY */}
       {activeTab === 'properties' && (
         <div className="space-y-4">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+            <div className="relative flex-1 max-w-xl">
+              <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="ابحث باسم العقار، الحي، المدينة، رقم الصك، أو الكود..."
+                className="w-full pr-10 pl-9 py-2.5 rounded-xl bg-slate-900/60 border border-slate-700 text-sm text-white placeholder:text-slate-400 focus:outline-none focus:border-sky-500"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-white"
+                  title="مسح البحث"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+            <div className="text-xs text-slate-400 whitespace-nowrap">
+              عرض <span className="font-bold text-sky-400">{filteredProperties.length}</span> من أصل {properties.length} عقار
+            </div>
+          </div>
+
+          {filteredProperties.length === 0 ? (
+            <div className="p-8 rounded-2xl glass-panel border border-slate-800 text-center text-sm text-slate-400">
+              لا توجد عقارات مطابقة لـ «{searchQuery}».
+            </div>
+          ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-            {properties.map((prop) => (
+            {filteredProperties.map((prop) => (
               <div
                 key={prop.id}
                 className="p-5 rounded-2xl glass-panel glass-panel-hover space-y-4 border border-slate-800 flex flex-col justify-between"
@@ -376,6 +439,7 @@ export default function OwnershipPropertiesPage() {
               </div>
             ))}
           </div>
+          )}
         </div>
       )}
 
