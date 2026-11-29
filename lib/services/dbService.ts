@@ -397,9 +397,10 @@ export async function dbInsertProperty(prop: Property) {
 
 export async function dbUpdateProperty(prop: Property) {
   const { portalRequest } = await import('@/lib/portal/client');
-  const fields = ['title','property_type','property_kind','property_use','address','city','units_count','lessor_id','current_representative_id','rooms','lounges','bathrooms','entrances','price','region','district','media_url'] as const;
+  const fields = ['title','property_type','property_kind','property_use','address','city','units_count','lessor_id','current_representative_id','rooms','lounges','bathrooms','entrances','price','region','district','media_url','map_purposes'] as const;
   const nullableSpecifications = new Set(['rooms','lounges','bathrooms','entrances','price']);
-  const values = Object.fromEntries(fields.filter(key => prop[key] !== undefined && (!nullableSpecifications.has(key) || prop[key] !== null || prop[`${key}_edited` as keyof Property] === true)).map(key => [key, prop[key]]));
+  const propRec = prop as unknown as Record<string, unknown>;
+  const values = Object.fromEntries(fields.filter(key => propRec[key] !== undefined && (!nullableSpecifications.has(key) || propRec[key] !== null || propRec[`${key}_edited`] === true)).map(key => [key, propRec[key]]));
   return portalRequest<{ property: Property }>(`/api/properties/${prop.id}`, { method: 'PATCH', body: JSON.stringify(values) });
 }
 

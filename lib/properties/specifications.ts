@@ -16,6 +16,7 @@ export const propertyPatchSchema = z.object({
   property_code:z.string().trim().min(1).max(100).nullable().optional(), license_number:z.string().max(100).nullable().optional(),
   building_name:z.string().max(180).nullable().optional(),unit_number:z.string().max(60).nullable().optional(),notes:z.string().max(2000).nullable().optional(),
   price: z.number().finite().min(0).max(999999999999).nullable().optional(),
+  map_purposes: z.array(z.string()).optional(),
   media_url: z.string().trim().max(2048).url().refine(v => { const u = new URL(v); return u.protocol === 'https:' && !u.username && !u.password; }, 'استخدم رابط HTTPS صالحاً').nullable().optional(),
   lessor_id: z.string().uuid().optional(), current_representative_id: z.string().uuid().nullable().optional(),
 }).strict().refine(v => Object.keys(v).length > 0);

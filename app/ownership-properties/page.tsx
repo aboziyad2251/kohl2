@@ -83,6 +83,17 @@ export default function OwnershipPropertiesPage() {
 
   // Search
   const [searchQuery, setSearchQuery] = useState('');
+  const [purposeFilter, setPurposeFilter] = useState<'ALL' | 'SALE' | 'RENT' | 'UNSET'>('ALL');
+  const getPurposeInfo = (prop: unknown) => {
+    const raw = (prop as { map_purposes?: string[] })?.map_purposes;
+    const list = Array.isArray(raw) ? raw.map((x) => String(x).toUpperCase()) : [];
+    const isSale = list.includes('SALE');
+    const isRent = list.includes('RENT');
+    if (isSale && isRent) return { key: 'BOTH', label: 'بيع وإيجار', cls: 'bg-purple-500/20 text-purple-300 border border-purple-500/40' };
+    if (isSale) return { key: 'SALE', label: 'للبيع', cls: 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' };
+    if (isRent) return { key: 'RENT', label: 'للإيجار', cls: 'bg-amber-500/20 text-amber-300 border border-amber-500/40' };
+    return { key: 'UNSET', label: 'غير محدد (بيع/إيجار)', cls: 'bg-rose-500/20 text-rose-300 border border-rose-500/40' };
+  };
   const normPropSearch = (v?: string | number | null) =>
     String(v ?? '')
       .normalize('NFKD')
@@ -95,6 +106,10 @@ export default function OwnershipPropertiesPage() {
       .trim();
 
   const filteredProperties = properties.filter((prop) => {
+    const pInfo = getPurposeInfo(prop);
+    if (purposeFilter === 'SALE' && pInfo.key !== 'SALE' && pInfo.key !== 'BOTH') return false;
+    if (purposeFilter === 'RENT' && pInfo.key !== 'RENT' && pInfo.key !== 'BOTH') return false;
+    if (purposeFilter === 'UNSET' && pInfo.key !== 'UNSET') return false;
     const q = normPropSearch(searchQuery);
     if (!q) return true;
     const p = prop as unknown as Record<string, unknown>;
@@ -350,8 +365,24 @@ export default function OwnershipPropertiesPage() {
                 </button>
               )}
             </div>
-            <div className="text-xs text-slate-400 whitespace-nowrap">
-              عرض <span className="font-bold text-sky-400">{filteredProperties.length}</span> من أصل {properties.length} عقار
+            <div className="flex flex-wrap items-center gap-2">
+              {([['ALL', 'الكل'], ['SALE', 'للبيع'], ['RENT', 'للإيجار'], ['UNSET', 'غير محدد']] as const).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setPurposeFilter(key)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition border ${
+                    purposeFilter === key
+                      ? 'bg-sky-500/20 text-sky-300 border-sky-500/50'
+                      : 'bg-slate-900/50 text-slate-400 border-slate-700 hover:text-white'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+              <div className="text-xs text-slate-400 whitespace-nowrap mr-1">
+                عرض <span className="font-bold text-sky-400">{filteredProperties.length}</span> من أصل {properties.length} عقار
+              </div>
             </div>
           </div>
 
@@ -369,9 +400,14 @@ export default function OwnershipPropertiesPage() {
                 <div>
                   <div className="flex items-center justify-between border-b border-slate-800 pb-3">
                     <button type="button" onClick={() => setProfileProperty(prop)} className="font-bold text-sm text-white text-right underline underline-offset-4">{propertyLocation(prop)}</button>
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-sky-500/20 text-sky-300">
-                      {propertyBadge(prop)}
-                    </span>
+                    <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded ${getPurposeInfo(prop).cls}`}>
+                        {getPurposeInfo(prop).label}
+                      </span>
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-sky-500/20 text-sky-300">
+                        {propertyBadge(prop)}
+                      </span>
+                    </div>
                   </div>
 
                   <div className="mt-3 space-y-2 text-xs text-slate-300">

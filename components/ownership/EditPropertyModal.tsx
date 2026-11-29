@@ -18,7 +18,7 @@ export default function EditPropertyModal({ isOpen, onClose, property, onSuccess
     if (!isOpen || !property) return;
     setError('');
     reset({ title: property.title, property_type: property.property_type, property_kind: property.property_kind || null, property_use: property.property_use || (property.property_type === 'Commercial' ? 'Commercial' : 'Residential'), address: property.address, city: property.city, region: property.region ?? '', district: property.district ?? '', units_count: property.units_count,
-      rooms: specification(property,'rooms'), lounges: specification(property,'lounges'), bathrooms: specification(property,'bathrooms'), entrances: specification(property,'entrances'), price: propertyPrice(property), media_url: property.media_url ?? null });
+      rooms: specification(property,'rooms'), lounges: specification(property,'lounges'), bathrooms: specification(property,'bathrooms'), entrances: specification(property,'entrances'), price: propertyPrice(property), media_url: property.media_url ?? null, map_purposes: Array.isArray((property as unknown as { map_purposes?: string[] }).map_purposes) ? (property as unknown as { map_purposes?: string[] }).map_purposes : [] });
     dialog.current?.showModal();
     return () => dialog.current?.close();
   }, [isOpen, property, reset]);
@@ -40,6 +40,17 @@ export default function EditPropertyModal({ isOpen, onClose, property, onSuccess
         {([['rooms','عدد الغرف'],['lounges','عدد الصالات'],['bathrooms','عدد الحمامات'],['entrances','عدد المداخل'],['price','السعر']] as const).map(([key,label]) => <label key={key}>{label}<input className="portal-input" type="number" min="0" step={key === 'price' ? '0.01' : '1'} {...register(key, { setValueAs: v => v === '' || v === null || v === undefined ? null : Number(v) })} /></label>)}
         {([['region','المنطقة'],['city','المدينة'],['district','الحي'],['address','العنوان']] as const).map(([key,label]) => <label key={key}>{label}<input className="portal-input" {...register(key)} /></label>)}
       </div>
+            <fieldset className="border border-slate-700/70 rounded-xl p-3">
+        <legend className="px-2 text-xs font-bold text-slate-300">غرض العقار (بيع / إيجار) *</legend>
+        <div className="flex flex-wrap gap-5 mt-1">
+          {([['SALE', 'للبيع'], ['RENT', 'للإيجار'], ['MANAGEMENT', 'تحت الإدارة']] as const).map(([value, label]) => (
+            <label key={value} className="flex items-center gap-2 text-sm cursor-pointer">
+              <input type="checkbox" value={value} {...register('map_purposes')} />
+              <span>{label}</span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
       <label className="block">ملف العقار · الموقع والصور والفيديو (رابط HTTPS اختياري)<input className="portal-input" type="url" dir="ltr" {...register('media_url', { setValueAs: v => v === '' ? null : v })} /></label>
       <p className="text-sm">المالك: {property.lessor?.name || '—'} · الممثل: {property.current_representative?.name || 'لا يوجد وكيل'}. لتغييرهما استخدم إجراء نقل الملكية أو تغيير الوكيل لضمان سجل التدقيق.</p>
       {Object.keys(errors).length > 0 && <p role="alert" className="text-red-500">راجع البيانات: {Object.entries(errors).map(([key,value]) => ({ title:'اسم العقار',property_kind:'نوع العقار',property_type:'تصنيف العقار',property_use:'استخدام العقار',units_count:'عدد الوحدات',rooms:'الغرف',lounges:'الصالات',bathrooms:'الحمامات',entrances:'المداخل',price:'السعر',city:'المدينة',address:'العنوان',media_url:'رابط ملف العقار',region:'المنطقة',district:'الحي' } as Record<string,string>)[key] || 'أحد الحقول').join(' · ')}</p>}
