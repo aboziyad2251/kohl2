@@ -116,6 +116,24 @@ export async function runHatifAiResponder(params: {
   const client = adminClient();
   const onDuty = schedule.shift;
 
+  // 1b. Post-Escalation Silence Gate (4 hours): do not interrupt ongoing human conversations
+  const fourHoursAgo = new Date(Date.now() - 4 * 60 * 60 * 1000).toISOString();
+  const { data: recentEscalation } = await client
+    .from('crm_activities')
+    .select('id, created_at')
+    .eq('lead_id', params.leadId)
+    .gte('created_at', fourHoursAgo)
+    .or('created_by_name.eq.توجيه ذكي · هاتف AI,title.ilike.%تحويل إلى%,title.ilike.%تحويل مقترح%')
+    .limit(1);
+
+  if (recentEscalation && recentEscalation.length > 0) {
+    return {
+      status: 'active',
+      action: 'ignore',
+      reason: 'recently_escalated_human_handling',
+    };
+  }
+
   // 2. Load last 8 conversation turns for context
   const { data: history } = await client
     .from('crm_activities')
@@ -170,14 +188,22 @@ export async function runHatifAiResponder(params: {
     '1. Follow the exact (الغرض: بيع / إيجار) field. Never suggest RENT or unspecified properties to a buyer, and never suggest SALE properties to a renter. Never invent prices or districts.',
     '2. Suggest at most 3 matching properties from the list below. If none match, ask for district, budget, and rooms.',
     '',
+    'SENDER ROLE & CONTEXT RULES:',
+    '1. If the sender is a property OWNER or BROKER offering their own property for rent/sale/brokerage, NEVER suggest Kohl Real Estate listings to them. Welcome them politely, acknowledge their offer, and escalate ONCE (action = "escalate_and_reply").',
+    '2. If the sender is an existing tenant asking about maintenance, repairs, contracts, or payments, NEVER suggest listings. Escalate ONCE (action = "escalate_and_reply").',
+    '',
+    'WHEN TO STAY SILENT (action = "ignore", customer_reply = "", employee_reminder = ""):',
+    '1. Bare greetings, acknowledgments, or courtesies with NO clear request (e.g., "وعليكم السلام", "تمام", "أبشر", "شكراً", "يعطيك العافية", "ايوه", "أمرنا كيف أقدر أساعدك").',
+    '2. Short ambiguous fragments that look like a reply to a human staff member (e.g., "شقة 201", "للإيجار", "غرفتين") when there is no clear new property search request.',
+    '',
     'WHEN TO ESCALATE (action = "escalate_and_reply"):',
     '1. Customer explicitly asks to speak to a human, consultant, or specific employee.',
-    '2. Customer wants to book a viewing, negotiate price, close a deal, or has a complex/urgent request (or sent media/voice without clear text).',
+    '2. Customer wants to book a viewing, negotiate price, close a deal, list their own property, or has a maintenance/contract/urgent request (or sent media/voice without clear text).',
     '3. Customer expresses frustration or requests a callback.',
-    'Otherwise use action = "reply_only" (and leave employee_reminder as empty string "").',
+    'Otherwise, if the customer has a clear property search request or general question about Kohl Real Estate, use action = "reply_only" (and leave employee_reminder as empty string "").',
     '',
     'OUTPUT FORMAT (VALID JSON ONLY):',
-    '{"status":"active","action":"reply_only|escalate_and_reply","assigned_employee":{"name":"Orjwan|Mohammed|null","phone":"966549089049|966530656998|null"},"customer_reply":"...","employee_reminder":"..."}',
+    '{"status":"active","action":"ignore|reply_only|escalate_and_reply","assigned_employee":{"name":"Orjwan|Mohammed|null","phone":"966549089049|966530656998|null"},"customer_reply":"...","employee_reminder":"..."}',
     '',
     'Available properties:',
     availableProps || 'لا توجد عقارات متاحة حالياً.',
