@@ -107,8 +107,8 @@ export async function runHatifAutoMatch(params: {
   const client = adminClient();
   const { data: properties, error: propErr } = await client
     .from('properties')
-    .select('id, property_name, property_type, property_kind, city, district, price, price_period, rooms, rooms_count, status, notes')
-    .limit(200);
+    .select('*')
+    .limit(500);
 
   if (propErr || !properties || properties.length === 0) return { matched: 0 };
 

@@ -22,22 +22,42 @@ export interface VoiceAiScheduleState {
   shift: VoiceAiShiftAdvisor | null;
 }
 
+export interface VoiceSpreadsheetDetails {
+  apartment_number?: string | null;
+  rooms?: number | string | null;
+  living_rooms?: number | string | null;
+  bathrooms?: number | string | null;
+  entrances?: number | string | null;
+  notes?: string | null;
+  price_text?: string | null;
+}
+
 export interface VoicePropertyRecord {
   id: string;
   property_name?: string | null;
   property_type?: string | null;
   property_kind?: string | null;
+  property_use?: string | null;
+  building_name?: string | null;
+  unit_number?: string | null;
+  region?: string | null;
   city?: string | null;
   district?: string | null;
   address?: string | null;
   price?: number | string | null;
+  price_edited?: boolean | null;
   price_period?: string | null;
   rooms?: number | string | null;
+  rooms_edited?: boolean | null;
   rooms_count?: number | string | null;
+  lounges?: number | string | null;
+  bathrooms?: number | string | null;
+  units_count?: number | string | null;
   area?: number | string | null;
   status?: string | null;
   notes?: string | null;
   map_purposes?: string[] | null;
+  spreadsheet_details?: VoiceSpreadsheetDetails | null;
 }
 
 export interface VoicePropertyMatch {
@@ -68,13 +88,30 @@ export interface VoiceSearchFilters {
   limit?: number;
 }
 
+export interface VoiceSearchOptions {
+  occupiedPropertyIds?: Set<string>;
+}
+
+const CITY_ALIASES: Array<{ key: string; ar: string; patterns: string[] }> = [
+  { key: 'jeddah', ar: 'جدة', patterns: ['jeddah', 'jiddah', 'جده', 'جدة'] },
+  { key: 'rabigh', ar: 'رابغ', patterns: ['rabigh', 'رابغ'] },
+  { key: 'taif', ar: 'الطائف', patterns: ['taif', 'altaif', 'al taif', 'طائف', 'طايف', 'الطائف', 'الطايف'] },
+  { key: 'riyadh', ar: 'الرياض', patterns: ['riyadh', 'alriyadh', 'الرياض', 'رياض'] },
+  { key: 'makkah', ar: 'مكة', patterns: ['makkah', 'mecca', 'مكه', 'مكة', 'مكه المكرمه', 'مكة المكرمة'] },
+  { key: 'madinah', ar: 'المدينة', patterns: ['madinah', 'medina', 'المدينه', 'المدينة', 'المدينه المنوره', 'المدينة المنورة'] },
+  { key: 'dammam', ar: 'الدمام', patterns: ['dammam', 'الدمام', 'دمام'] },
+  { key: 'khobar', ar: 'الخبر', patterns: ['khobar', 'alkhobar', 'al khobar', 'الخبر', 'خبر'] },
+  { key: 'yanbu', ar: 'ينبع', patterns: ['yanbu', 'ينبع'] },
+  { key: 'abha', ar: 'أبها', patterns: ['abha', 'ابها', 'أبها'] },
+];
+
 function sha256Buffer(value: string): Buffer {
   return createHash('sha256').update(value, 'utf8').digest();
 }
 
 /**
  * Verifies LiveKit / Voice AI tool requests against VOICE_AI_SECRET.
- * Accepts Authorization: Bearer <secret>, x-voice-ai-secret header, or ?token=<secret>.
+ * Accepts Authorization: Bearer <secret>, x-voice-ai-secret, x-api-key, or ?token=/?secret=.
  */
 export function verifyVoiceAiAuth(req: Request): VoiceAiAuthResult {
   const expected = (process.env.VOICE_AI_SECRET || '').trim();
@@ -90,14 +127,14 @@ export function verifyVoiceAiAuth(req: Request): VoiceAiAuthResult {
   }
 
   if (!candidate) {
-    const headerSecret = (req.headers.get('x-voice-ai-secret') || '').trim();
+    const headerSecret = (req.headers.get('x-voice-ai-secret') || req.headers.get('x-api-key') || '').trim();
     if (headerSecret) candidate = headerSecret;
   }
 
   if (!candidate) {
     try {
       const url = new URL(req.url);
-      const queryToken = (url.searchParams.get('token') || '').trim();
+      const queryToken = (url.searchParams.get('token') || url.searchParams.get('secret') || '').trim();
       if (queryToken) candidate = queryToken;
     } catch {
       // Ignore malformed URLs and fall through to 401
@@ -116,6 +153,30 @@ export function verifyVoiceAiAuth(req: Request): VoiceAiAuthResult {
   return { ok: true, status: 200 };
 }
 
+/**
+ * Unwraps nested tool payloads (e.g., { arguments: {...} }, { params: {...} }, { input: {...} })
+ * that some voice/agent platforms send around action parameters.
+ */
+export function unwrapToolPayload(raw: Record<string, unknown>): Record<string, unknown> {
+  for (const wrapperKey of ['arguments', 'parameters', 'params', 'input', 'data']) {
+    const nested = raw[wrapperKey];
+    if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
+      return { ...raw, ...(nested as Record<string, unknown>) };
+    }
+    if (typeof nested === 'string' && nested.trim().startsWith('{')) {
+      try {
+        const parsed = JSON.parse(nested);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          return { ...raw, ...(parsed as Record<string, unknown>) };
+        }
+      } catch {
+        // Ignore non-JSON string
+      }
+    }
+  }
+  return raw;
+}
+
 export function normAr(text: string): string {
   return (text || '')
     .normalize('NFKD')
@@ -123,6 +184,8 @@ export function normAr(text: string): string {
     .replace(/[أإآٱ]/g, 'ا')
     .replace(/ى/g, 'ي')
     .replace(/ة/g, 'ه')
+    .replace(/ئ/g, 'ي')
+    .replace(/ؤ/g, 'و')
     .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
     .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
     .toLowerCase()
@@ -133,13 +196,56 @@ export function stripAl(word: string): string {
   return word.startsWith('ال') && word.length > 3 ? word.slice(2) : word;
 }
 
+export function normalizeDistrictKey(value?: string | null): string {
+  let n = normAr(String(value || ''))
+    .replace(/^(حي|مخطط|شارع)\s+/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!n) return '';
+  n = stripAl(n).replace(/اء$/, 'ا').replace(/ء$/, '');
+  return n.trim();
+}
+
+export function normalizeCityKey(value?: string | null): string {
+  const n = normAr(String(value || ''))
+    .replace(/^(مدينه|مدينة|محافظه|محافظة)\s+/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!n) return '';
+  const stripped = stripAl(n);
+  for (const entry of CITY_ALIASES) {
+    for (const pat of entry.patterns) {
+      const pNorm = normAr(pat);
+      if (n === pNorm || stripped === stripAl(pNorm)) {
+        return entry.key;
+      }
+    }
+  }
+  return stripped;
+}
+
+export function formatCityForSpeech(city?: string | null): string {
+  const raw = (city || '').trim();
+  if (!raw) return '';
+  const key = normalizeCityKey(raw);
+  const known = CITY_ALIASES.find((c) => c.key === key);
+  if (known) return known.ar;
+  return raw;
+}
+
 export function normalizePurposeInput(value?: string | null): VoiceAiPurpose | null {
   const n = normAr(String(value || ''));
   if (!n) return null;
-  if (/(^|[\s_-])(sale|buy|purchase|own|ownership)([\s_-]|$)/.test(n) || /(بيع|للبيع|شراء|تمليك|مشتري)/.test(n)) {
+  if (
+    /(^|[\s_-])(sale|buy|purchase|own|ownership)([\s_-]|$)/.test(n) ||
+    /(بيع|للبيع|شراء|شرا|اشتري|تمليك|تملك|مشتري)/.test(n)
+  ) {
     return 'SALE';
   }
-  if (/(^|[\s_-])(rent|rental|lease)([\s_-]|$)/.test(n) || /(ايجار|للايجار|استئجار|اجار|مستاجر|شهري|سنوي|يومي)/.test(n)) {
+  if (
+    /(^|[\s_-])(rent|rental|lease)([\s_-]|$)/.test(n) ||
+    /(ايجار|للايجار|استيجار|استاجر|اجار|تاجير|مستاجر|شهري|سنوي|يومي)/.test(n)
+  ) {
     return 'RENT';
   }
   return null;
@@ -150,16 +256,47 @@ export function parseOptionalNumber(value: unknown): number | null {
     return value;
   }
   if (typeof value === 'string') {
-    const cleaned = normAr(value).replace(/[,،\s]/g, '');
+    const cleaned = normAr(value).replace(/[,،٬\s]/g, '');
     if (!cleaned) return null;
-    const million = cleaned.match(/^(\d+(?:\.\d+)?)مليون$/);
+    const million = cleaned.match(/(\d+(?:\.\d+)?)مليون/);
     if (million) return Math.round(parseFloat(million[1]) * 1_000_000);
-    const thousand = cleaned.match(/^(\d+(?:\.\d+)?)(الف|الاف|k)$/);
+    const thousand = cleaned.match(/(\d+(?:\.\d+)?)(الف|الاف|k)/);
     if (thousand) return Math.round(parseFloat(thousand[1]) * 1_000);
-    const num = Number(cleaned.replace(/[^\d.]/g, ''));
-    if (Number.isFinite(num) && num > 0) return num;
+    const plain = cleaned.match(/\d+(?:\.\d+)?/);
+    if (plain) {
+      const num = Number(plain[0]);
+      if (Number.isFinite(num) && num > 0) return num;
+    }
   }
   return null;
+}
+
+export function resolvePropertyRooms(p: VoicePropertyRecord): number | null {
+  if (p.rooms_edited) {
+    return parseOptionalNumber(p.rooms);
+  }
+  return parseOptionalNumber(p.rooms ?? p.rooms_count ?? p.spreadsheet_details?.rooms);
+}
+
+export function resolvePropertyPrice(p: VoicePropertyRecord): number | null {
+  if (p.price_edited) {
+    return parseOptionalNumber(p.price);
+  }
+  const direct = parseOptionalNumber(p.price);
+  if (direct !== null) return direct;
+  return parseOptionalNumber(p.spreadsheet_details?.price_text);
+}
+
+export function resolvePropertyPricePeriod(p: VoicePropertyRecord): string | null {
+  const parts = [p.price_period, p.spreadsheet_details?.price_text]
+    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
+  return parts.length > 0 ? parts.join(' ') : null;
+}
+
+export function resolvePropertyNotes(p: VoicePropertyRecord): string {
+  return [p.notes, p.spreadsheet_details?.notes]
+    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+    .join(' ');
 }
 
 export function getRiyadhShiftState(now: Date = new Date()): VoiceAiScheduleState {
@@ -244,7 +381,7 @@ export function classifyPropertyPurpose(p: VoicePropertyRecord): {
   }
 
   const txt = normAr(
-    `${p.property_name || ''} ${p.property_type || ''} ${p.property_kind || ''} ${p.price_period || ''} ${p.notes || ''}`
+    `${p.property_name || ''} ${p.building_name || ''} ${p.property_type || ''} ${p.property_kind || ''} ${resolvePropertyPricePeriod(p) || ''} ${resolvePropertyNotes(p)}`
   );
   const hasRent = /(ايجار|سنوي|شهري|يومي|مفروش|استديو|استوديو)/.test(txt);
   const hasSale = /(بيع|للبيع|تمليك)/.test(txt);
@@ -259,7 +396,7 @@ export function classifyPropertyPurpose(p: VoicePropertyRecord): {
     return { isSale: true, isRent: false, purpose: 'SALE', purposeAr: 'للبيع' };
   }
 
-  const price = Number(p.price ?? 0);
+  const price = resolvePropertyPrice(p) ?? 0;
   if (price > 0) {
     return price < 300_000
       ? { isSale: false, isRent: true, purpose: 'RENT', purposeAr: 'للإيجار' }
@@ -376,17 +513,17 @@ export function formatPriceForSpeech(
 
   const periodNorm = normAr(String(pricePeriod || ''));
   let periodSuffix = '';
-  if (/(سنوي|annual|year)/.test(periodNorm)) periodSuffix = ' سنوياً';
-  else if (/(شهري|month)/.test(periodNorm)) periodSuffix = ' شهرياً';
-  else if (/(يومي|day|daily)/.test(periodNorm)) periodSuffix = ' يومياً';
-  else if (purpose === 'RENT' && rounded >= 10_000) periodSuffix = ' سنوياً';
+  if (/(سنوي|annual|year)/.test(periodNorm)) periodSuffix = ' في السنة';
+  else if (/(شهري|month)/.test(periodNorm)) periodSuffix = ' في الشهر';
+  else if (/(يومي|day|daily)/.test(periodNorm)) periodSuffix = ' في اليوم';
+  else if (purpose === 'RENT' && rounded >= 10_000) periodSuffix = ' في السنة';
 
   return `${amountText}${periodSuffix}`;
 }
 
 function formatRoomsForSpeech(rooms: number | null): string {
   if (!rooms || rooms <= 0) return '';
-  if (rooms === 1) return 'غرفة واحدة';
+  if (rooms === 1) return 'غرفة وحدة';
   if (rooms === 2) return 'غرفتين';
   if (rooms >= 3 && rooms <= 10) return `${rooms} غرف`;
   return `${rooms} غرفة`;
@@ -394,7 +531,7 @@ function formatRoomsForSpeech(rooms: number | null): string {
 
 function formatLocationForSpeech(district?: string | null, city?: string | null): string {
   const cleanDistrict = (district || '').trim();
-  const cleanCity = (city || '').trim();
+  const cleanCity = formatCityForSpeech(city);
   if (cleanDistrict && cleanCity) {
     const districtLabel = cleanDistrict.startsWith('حي ') ? cleanDistrict : `حي ${cleanDistrict}`;
     return `في ${districtLabel} ب${cleanCity}`;
@@ -417,7 +554,7 @@ function describeMatchForSpeech(match: VoicePropertyMatch): string {
   const location = formatLocationForSpeech(match.district, match.city);
   if (location) {
     const normTitle = normAr(baseTitle);
-    const normDistrict = match.district ? stripAl(normAr(match.district)) : '';
+    const normDistrict = match.district ? normalizeDistrictKey(match.district) : '';
     if (!normDistrict || !normTitle.includes(normDistrict)) {
       parts.push(location);
     }
@@ -439,47 +576,74 @@ function describeMatchForSpeech(match: VoicePropertyMatch): string {
 
 export function buildSpokenSummaryAr(
   matches: VoicePropertyMatch[],
-  filters: VoiceSearchFilters
+  filters: VoiceSearchFilters,
+  alternatives: VoicePropertyMatch[] = []
 ): string {
   if (matches.length === 0) {
     const purposeWord = filters.purpose === 'SALE' ? 'للبيع' : filters.purpose === 'RENT' ? 'للإيجار' : '';
     const loc = formatLocationForSpeech(filters.district, filters.city);
     const target = [purposeWord, loc].filter(Boolean).join(' ');
-    if (target) {
-      return `حالياً ما عندنا عقار مطابق تماماً ${target} بنفس المواصفات، لكن نقدر نبحث لك في الأحياء القريبة أو نسجل طلبك ليتواصل معك المستشار العقاري فور توفر خيار مناسب.`;
+
+    if (alternatives.length > 0) {
+      const altItems = alternatives
+        .slice(0, 2)
+        .map((m) => describeMatchForSpeech(m))
+        .join('، وعندنا بعد ');
+      if (target) {
+        return `الحين ما عندي شي متاح بنفس المواصفات ${target}، بس عندي لك خيارات قريبة متاحة: ${altItems}. تحب تعرف تفاصيل أكثر عنها ولا أسجل طلبك لمستشارنا العقاري؟`;
+      }
+      return `ما لقيت شي مطابق تماماً لطلبك، بس عندي لك خيارات قريبة متاحة: ${altItems}. تحب تسمع تفاصيل أكثر ولا أسجل طلبك لمستشارنا؟`;
     }
-    return 'حالياً ما لقيت عقار مطابق تماماً لهذا الطلب، تقدر تحدد لي الحي أو الميزانية التقريبية أو أسجل بياناتك ليتواصل معك مستشارنا العقاري؟';
+
+    if (target) {
+      return `الحين ما عندنا شي متاح بنفس المواصفات ${target}، بس ولا يهمك، تقدر تعطيني اسمك ورقم جوالك وأسجل طلبك عشان يتواصل معك مستشارنا العقاري أول ما يتوفر خيار يناسبك.`;
+    }
+    return 'ما لقيت خيار مطابق لطلبك الحين، بس ولا يهمك، قل لي وش الحي أو الميزانية اللي في بالك، أو عطني رقم جوالك ويتواصل معك مستشارنا العقاري.';
   }
 
   if (matches.length === 1) {
-    return `عندنا خيار متاح حالياً: ${describeMatchForSpeech(matches[0])}. تحب أرتب لك معاينة أو يتواصل معك المستشار العقاري؟`;
+    return `عندي لك خيار مناسب الحين، ${describeMatchForSpeech(matches[0])}. تحب نرتب لك معاينة ولا نخلي مستشارنا العقاري يتواصل معك؟`;
   }
 
   const ordinals = ['الأول', 'الثاني', 'الثالث'];
   const items = matches
     .slice(0, 3)
-    .map((m, idx) => `${ordinals[idx] || `رقم ${idx + 1}`}: ${describeMatchForSpeech(m)}`)
-    .join('؛ و');
+    .map((m, idx) => `${ordinals[idx] || `رقم ${idx + 1}`} ${describeMatchForSpeech(m)}`)
+    .join('، و');
 
-  const countLabel = matches.length === 2 ? 'خيارين متاحين' : `${Math.min(matches.length, 3)} خيارات متاحة`;
-  return `عندنا ${countLabel} حالياً: ${items}. أي خيار يناسبك أكثر، أو تحب يتواصل معك مستشارنا للتفاصيل والمعاينة؟`;
+  const countLabel = matches.length === 2 ? 'خيارين مناسبين' : `${Math.min(matches.length, 3)} خيارات مناسبة`;
+  return `عندي لك ${countLabel} الحين، ${items}. وش اللي يناسبك منها أكثر، ولا تحب يتواصل معك مستشارنا للتفاصيل والمعاينة؟`;
+}
+
+function isPropertyUnavailable(p: VoicePropertyRecord, occupiedPropertyIds?: Set<string>): boolean {
+  if (/(مباع|مؤجر|محجوز|sold|rented|archived|unavailable)/i.test(String(p.status || ''))) {
+    return true;
+  }
+  if (occupiedPropertyIds && occupiedPropertyIds.has(p.id)) {
+    const unitsCount = Number(p.units_count ?? 1);
+    if (!Number.isFinite(unitsCount) || unitsCount <= 1) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function filterAndRankProperties(
   properties: VoicePropertyRecord[],
-  filters: VoiceSearchFilters
+  filters: VoiceSearchFilters,
+  options: VoiceSearchOptions = {}
 ): VoicePropertyMatch[] {
   const limit = Math.max(1, Math.min(filters.limit || 3, 5));
-  const normDistrict = filters.district ? stripAl(normAr(filters.district)) : '';
-  const normCity = filters.city ? stripAl(normAr(filters.city)) : '';
+  const normDistrict = normalizeDistrictKey(filters.district);
+  const normCityKey = normalizeCityKey(filters.city);
+  const normCityRaw = filters.city ? stripAl(normAr(filters.city)) : '';
   const normType = filters.propertyType ? stripAl(normAr(filters.propertyType)) : '';
   const normQuery = filters.query ? normAr(filters.query) : '';
 
   const scored: VoicePropertyMatch[] = [];
 
   for (const p of properties) {
-    // Skip unavailable listings
-    if (/(مباع|مؤجر|محجوز|sold|rented|archived|unavailable)/i.test(String(p.status || ''))) {
+    if (isPropertyUnavailable(p, options.occupiedPropertyIds)) {
       continue;
     }
 
@@ -489,16 +653,20 @@ export function filterAndRankProperties(
     if (filters.purpose === 'SALE' && !classification.isSale) continue;
     if (filters.purpose === 'RENT' && !classification.isRent) continue;
 
-    const pDistrict = stripAl(normAr(String(p.district || '')));
-    const pCity = stripAl(normAr(String(p.city || '')));
+    const pDistrict = normalizeDistrictKey(p.district);
+    const pCityKey = normalizeCityKey(p.city);
+    const pCityRaw = stripAl(normAr(String(p.city || '')));
     const pAddress = normAr(String(p.address || ''));
+    const pNotes = resolvePropertyNotes(p);
+    const pPricePeriod = resolvePropertyPricePeriod(p);
     const pText = normAr(
-      `${p.property_name || ''} ${p.property_type || ''} ${p.property_kind || ''} ${p.district || ''} ${p.city || ''} ${p.address || ''} ${p.notes || ''}`
+      `${p.property_name || ''} ${p.building_name || ''} ${p.property_type || ''} ${p.property_kind || ''} ${p.property_use || ''} ${p.district || ''} ${p.city || ''} ${p.region || ''} ${p.address || ''} ${pPricePeriod || ''} ${pNotes}`
     );
+    const pTextDistrictNorm = pText.replace(/اء(?=\s|$)/g, 'ا');
     const pKindAr = stripAl(normAr(resolveSpokenPropertyKind(p.property_kind, p.property_type, p.property_name)));
-    const pRooms = Number(p.rooms ?? p.rooms_count ?? 0) || null;
+    const pRooms = resolvePropertyRooms(p);
     const pArea = Number(p.area ?? 0) || null;
-    const pPrice = Number(p.price ?? 0) || null;
+    const pPrice = resolvePropertyPrice(p);
 
     let score = 10;
 
@@ -506,18 +674,19 @@ export function filterAndRankProperties(
     if (normDistrict) {
       const districtHit =
         (pDistrict && (pDistrict === normDistrict || pDistrict.includes(normDistrict) || normDistrict.includes(pDistrict))) ||
-        pAddress.includes(normDistrict) ||
-        pText.includes(normDistrict);
+        pAddress.replace(/اء(?=\s|$)/g, 'ا').includes(normDistrict) ||
+        pTextDistrictNorm.includes(normDistrict);
       if (!districtHit) continue;
       score += pDistrict === normDistrict ? 40 : 30;
     }
 
-    // City filter (hard match if specified)
-    if (normCity) {
+    // City filter (hard match if specified, supports Arabic <-> English aliases)
+    if (normCityKey) {
       const cityHit =
-        (pCity && (pCity === normCity || pCity.includes(normCity) || normCity.includes(pCity))) ||
-        pAddress.includes(normCity) ||
-        pText.includes(normCity);
+        (pCityKey && pCityKey === normCityKey) ||
+        (pCityRaw && normCityRaw && (pCityRaw === normCityRaw || pCityRaw.includes(normCityRaw) || normCityRaw.includes(pCityRaw))) ||
+        (normCityRaw && (pAddress.includes(normCityRaw) || pText.includes(normCityRaw))) ||
+        pText.includes(normCityKey);
       if (!cityHit) continue;
       score += 20;
     }
@@ -567,13 +736,14 @@ export function filterAndRankProperties(
         .split(/\s+/)
         .map((t) => stripAl(t))
         .filter((t) => t.length >= 2);
-      const hitCount = tokens.filter((t) => pText.includes(t)).length;
+      const hitCount = tokens.filter((t) => pTextDistrictNorm.includes(t.replace(/اء$/, 'ا'))).length;
       if (tokens.length > 0 && hitCount === 0) continue;
       score += hitCount * 10;
     }
 
-    // Prefer listings with explicit price
+    // Prefer listings with explicit price and rooms
     if (pPrice) score += 5;
+    if (pRooms) score += 3;
 
     const spokenTitle = cleanTitleForSpeech(p.property_name, p.property_kind, p.property_type);
     const effectivePurpose =
@@ -592,12 +762,12 @@ export function filterAndRankProperties(
       purpose: effectivePurpose,
       purpose_ar: effectivePurposeAr,
       property_type: resolveSpokenPropertyKind(p.property_kind, p.property_type, p.property_name),
-      city: p.city || null,
+      city: p.city ? formatCityForSpeech(p.city) : null,
       district: p.district || null,
       rooms: pRooms,
       area: pArea,
       price: pPrice,
-      price_spoken: formatPriceForSpeech(pPrice, p.price_period, effectivePurpose),
+      price_spoken: formatPriceForSpeech(pPrice, pPricePeriod, effectivePurpose),
       score,
     });
   }
@@ -605,4 +775,87 @@ export function filterAndRankProperties(
   return scored
     .sort((a, b) => b.score - a.score || (a.price ?? Number.MAX_SAFE_INTEGER) - (b.price ?? Number.MAX_SAFE_INTEGER))
     .slice(0, limit);
+}
+
+/**
+ * When strict filtering returns 0 matches, suggests up to 2–3 real ERP alternatives
+ * while strictly preserving SALE vs RENT separation (and city if available).
+ */
+export function findAlternativeProperties(
+  properties: VoicePropertyRecord[],
+  filters: VoiceSearchFilters,
+  options: VoiceSearchOptions = {}
+): VoicePropertyMatch[] {
+  const hasNarrowFilters = Boolean(
+    filters.district || filters.propertyType || filters.rooms || filters.maxPrice || filters.minPrice || filters.query
+  );
+  if (!hasNarrowFilters) return [];
+
+  // First try same purpose + same city + same property type (relaxing district/budget/rooms)
+  if (filters.city && filters.propertyType) {
+    const sameTypeInCity = filterAndRankProperties(
+      properties,
+      { purpose: filters.purpose, city: filters.city, propertyType: filters.propertyType, limit: 3 },
+      options
+    );
+    if (sameTypeInCity.length > 0) return sameTypeInCity;
+  }
+
+  // Next try same purpose + same city (relaxing district/type/budget/rooms)
+  if (filters.city) {
+    const sameCity = filterAndRankProperties(
+      properties,
+      { purpose: filters.purpose, city: filters.city, limit: 3 },
+      options
+    );
+    if (sameCity.length > 0) return sameCity;
+  }
+
+  // Next try same purpose + same propertyType across catalog
+  if (filters.propertyType) {
+    const sameType = filterAndRankProperties(
+      properties,
+      { purpose: filters.purpose, propertyType: filters.propertyType, limit: 3 },
+      options
+    );
+    if (sameType.length > 0) return sameType;
+  }
+
+  // Finally same purpose across catalog
+  return filterAndRankProperties(
+    properties,
+    { purpose: filters.purpose, limit: 3 },
+    options
+  );
+}
+
+/**
+ * Collects distinct available district names in the ERP for the requested purpose/city,
+ * so the Voice AI can guide callers to neighborhoods that actually have inventory.
+ */
+export function collectAvailableDistricts(
+  properties: VoicePropertyRecord[],
+  filters: VoiceSearchFilters,
+  options: VoiceSearchOptions = {}
+): string[] {
+  const normCityKey = normalizeCityKey(filters.city);
+  const seen = new Map<string, string>();
+
+  for (const p of properties) {
+    if (isPropertyUnavailable(p, options.occupiedPropertyIds)) continue;
+    const classification = classifyPropertyPurpose(p);
+    if (filters.purpose === 'SALE' && !classification.isSale) continue;
+    if (filters.purpose === 'RENT' && !classification.isRent) continue;
+    if (normCityKey && normalizeCityKey(p.city) !== normCityKey) continue;
+
+    const district = (p.district || '').trim();
+    if (!district) continue;
+    const key = normalizeDistrictKey(district);
+    if (key && !seen.has(key)) {
+      seen.set(key, district);
+      if (seen.size >= 8) break;
+    }
+  }
+
+  return Array.from(seen.values());
 }
