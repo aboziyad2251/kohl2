@@ -152,17 +152,25 @@ export async function runHatifAiResponder(params: {
     .join('\n');
 
   // 3. Load live available properties with strict Sale/Rent classification
-  const { data: props } = await client
+  const { data: props, error: propsErr } = await client
     .from('properties')
-    .select('property_name, property_type, property_kind, city, district, price, price_period, rooms, rooms_count, status, map_purposes')
-    .limit(40);
+    .select('*')
+    .limit(60);
+
+  if (propsErr) {
+    console.error('hatifAiResponder properties query failed:', propsErr.code, propsErr.message);
+  }
 
   const availableProps = (props || [])
     .filter((p) => !/(مباع|مؤجر|محجوز|sold|rented|archived)/i.test(String(p.status || '')))
     .map((p, i) => {
-      const rooms = p.rooms ?? p.rooms_count ?? 'غير محدد';
-      const numPrice = Number(p.price || 0);
-      const price = numPrice > 0 ? `${numPrice.toLocaleString()} ر.س` : 'غير محدد';
+      const sheet = (p.spreadsheet_details && typeof p.spreadsheet_details === 'object')
+        ? (p.spreadsheet_details as { rooms?: number | string | null; price_text?: string | null })
+        : null;
+      const rooms = p.rooms ?? p.rooms_count ?? sheet?.rooms ?? 'غير محدد';
+      const rawPrice = p.price ?? (sheet?.price_text ? Number(String(sheet.price_text).replace(/[^\d.]/g, '')) : 0);
+      const numPrice = Number(rawPrice || 0);
+      const price = numPrice > 0 ? `${numPrice.toLocaleString()} ر.س` : (sheet?.price_text || 'غير محدد');
       const purposes = Array.isArray(p.map_purposes) ? p.map_purposes.map((x: string) => String(x).toUpperCase()) : [];
       const kind = String(p.property_kind || p.property_type || '').toUpperCase();
       let purposeLabel = 'غير محدد';

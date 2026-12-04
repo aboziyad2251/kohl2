@@ -8,6 +8,7 @@ import {
   getRiyadhShiftState,
   normalizePurposeInput,
   parseOptionalNumber,
+  unwrapToolPayload,
   verifyVoiceAiAuth,
 } from '@/lib/integrations/voiceAi';
 
@@ -53,7 +54,7 @@ async function POSTHandler(req: NextRequest) {
         { status: 400, headers: { 'Cache-Control': 'no-store' } }
       );
     }
-    body = parsed as Record<string, unknown>;
+    body = unwrapToolPayload(parsed as Record<string, unknown>);
   } catch {
     return Response.json(
       { ok: false, error: 'Invalid JSON payload' },
@@ -75,7 +76,7 @@ async function POSTHandler(req: NextRequest) {
         ok: false,
         error: 'Customer phone number is required',
         spoken_summary_ar:
-          'أحتاج رقم جوالك أولاً حتى أقدر أسجل الطلب ويتواصل معك المستشار العقاري.',
+          'أبشر، بس عطني رقم جوالك أول عشان أسجل طلبك ويتواصل معك مستشارنا العقاري.',
       },
       { status: 400, headers: { 'Cache-Control': 'no-store' } }
     );
@@ -90,7 +91,7 @@ async function POSTHandler(req: NextRequest) {
         ok: false,
         error: 'Invalid phone number format',
         spoken_summary_ar:
-          'الرقم غير واضح، ممكن تعيد رقم جوالك بشكل كامل للتأكيد؟',
+          'معليش ما سمعت الرقم زين، ممكن تعيد لي رقم جوالك كامل؟',
       },
       { status: 422, headers: { 'Cache-Control': 'no-store' } }
     );
@@ -146,7 +147,7 @@ async function POSTHandler(req: NextRequest) {
           ok: false,
           error: 'Failed to look up CRM lead',
           spoken_summary_ar:
-            'عذراً، واجهت مشكلة مؤقتة في تسجيل الطلب حالياً. حاول مرة ثانية بعد لحظة أو تواصل معنا عبر الواتساب.',
+            'معليش صارت مشكلة مؤقتة في تسجيل الطلب الحين. جرب بعد شوي أو راسلنا على واتساب كحل العقارية ونخدمك على طول.',
         },
         { status: 503, headers: { 'Cache-Control': 'no-store' } }
       );
@@ -202,7 +203,7 @@ async function POSTHandler(req: NextRequest) {
             ok: false,
             error: 'Failed to create CRM lead',
             spoken_summary_ar:
-              'عذراً، تعذر تسجيل بياناتك في النظام حالياً. يرجى المحاولة مرة أخرى أو إرسال رسالة على واتساب كحل العقارية.',
+              'معليش تعذر تسجيل بياناتك في النظام الحين. جرب بعد شوي أو أرسل لنا رسالة على واتساب كحل العقارية.',
           },
           { status: 503, headers: { 'Cache-Control': 'no-store' } }
         );
@@ -252,8 +253,8 @@ async function POSTHandler(req: NextRequest) {
     }
 
     const spokenSummaryAr = onDuty
-      ? `تم تسجيل طلبك بنجاح يا ${customerName}، وحولت بياناتك مباشرة للمستشار العقاري المناوب وراح يتواصل معك في أقرب وقت إن شاء الله.`
-      : `تم تسجيل طلبك بنجاح يا ${customerName}. أوقات عمل المستشارين من السبت إلى الخميس من عشر الصباح حتى حداشر المساء، وراح يتواصل معك مستشارنا العقاري مع بداية الدوام بإذن الله.`;
+      ? `أبشر يا ${customerName}، سجلت طلبك وحولت بياناتك مباشرة لمستشارنا العقاري المناوب وبيتواصل معك في أقرب وقت بإذن الله.`
+      : `أبشر يا ${customerName}، سجلت طلبك عندنا. أوقات دوام المستشارين من السبت للخميس، من عشرة الصباح لين أحدعش بالليل، وبيتواصل معك مستشارنا مع بداية الدوام بإذن الله.`;
 
     return Response.json(
       {
@@ -276,7 +277,7 @@ async function POSTHandler(req: NextRequest) {
         ok: false,
         error: 'Voice AI escalation service unavailable',
         spoken_summary_ar:
-          'عذراً، تعذر إكمال تسجيل الطلب في هذه اللحظة. يرجى المحاولة مرة أخرى بعد قليل.',
+          'معليش تعذر إكمال تسجيل الطلب الحين. جرب مرة ثانية بعد شوي أو راسلنا على الواتساب.',
       },
       { status: 503, headers: { 'Cache-Control': 'no-store' } }
     );
