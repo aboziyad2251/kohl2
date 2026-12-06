@@ -90,6 +90,74 @@ interface AiRoutingDecision {
   employee_reminder: string;
 }
 
+
+const PRIVATE_STAFF_CORES = [
+  '530656998', // Mohammed
+  '555500302', // Salim
+  '549089049', // Orjwan
+  '531254123', // Mahmoud
+  '530658988', // Broker
+];
+
+function toAsciiDigits(input: string): string {
+  return input.replace(/[٠-٩۰-۹]/g, (c) => {
+    const ar = '٠١٢٣٤٥٦٧٨٩'.indexOf(c);
+    if (ar >= 0) return String(ar);
+    const fa = '۰۱۲۳۴۵۶۷۸۹'.indexOf(c);
+    return fa >= 0 ? String(fa) : c;
+  });
+}
+
+function sanitizeCustomerReply(raw: string): string {
+  const safeFallback =
+    'حياك الله في كحل العقارية، وصلنا طلبك وبإذن الله نخدمك في أقرب وقت عبر هذا الرقم الرسمي.';
+  if (!raw || !raw.trim()) return '';
+
+  // Strip any accidental internal note separator
+  let cleaned = raw.split(/---\s*تنبيه الموظف/i)[0].trim();
+
+  const envCores = (process.env.HATIF_AI_TEST_NUMBERS || '')
+    .split(',')
+    .map((x) => toAsciiDigits(x).replace(/\D+/g, '').slice(-9))
+    .filter((x) => x.length === 9);
+  const blockedCores = Array.from(new Set(PRIVATE_STAFF_CORES.concat(envCores)));
+
+  const asciiView = toAsciiDigits(cleaned);
+  const digitsOnly = asciiView.replace(/\D+/g, '');
+  const hasBlockedStaffPhone = blockedCores.some((core) => digitsOnly.includes(core));
+  const hasAnySaudiMobile = /(?:\+?\s*966|00\s*966|0)\s*5(?:[\s\-().]*\d){8}/.test(asciiView);
+
+  if (hasBlockedStaffPhone || hasAnySaudiMobile) {
+    const saudiMobileRegex =
+      /(?:(?:على|عبر|برقم|رقم|جوال|واتساب|واتس|هاتف)\s*){0,2}(?:الرقم|الجوال|الواتساب)?\s*[:：-]?\s*(?:\+?\s*966|00\s*966|0)?\s*5(?:[\s\-().]*\d){8}/gi;
+    cleaned = asciiView.replace(saudiMobileRegex, ' عبر هذا الرقم الرسمي ');
+  }
+
+  // Remove any sentence announcing internal escalation/transfer or staff names
+  const leakPattern =
+    /(تم\s*تحويل|قمت\s*بتحويل|سأقوم\s*بتحويل|حولتك|سيحولك|تم\s*رفع\s*تنبيه|تم\s*إرسال\s*تنبيه|أبلغت\s*الموظف|أرجوان|أورجوان|orjwan|زميلتي|زميلي|سالم\s*الذيابي|محمد\s*أبو)/i;
+  if (leakPattern.test(cleaned)) {
+    const kept = cleaned
+      .split(/(?<=[.!؟\n])/)
+      .map((s) => s.trim())
+      .filter((s) => s && !leakPattern.test(s));
+    cleaned = kept.length > 0 ? kept.join(' ') : safeFallback;
+  }
+
+  cleaned = cleaned.replace(/\s{2,}/g, ' ').replace(/\s+([،.,!؟])/g, '$1').trim();
+
+  const remainingDigits = toAsciiDigits(cleaned).replace(/\D+/g, '');
+  if (
+    cleaned.length < 15 ||
+    blockedCores.some((core) => remainingDigits.includes(core)) ||
+    /(?:\+?966|00966|0)5\d{8}/.test(remainingDigits)
+  ) {
+    return safeFallback;
+  }
+
+  return cleaned;
+}
+
 export async function runHatifAiResponder(params: {
   leadId: string;
   leadName: string;
@@ -196,6 +264,12 @@ export async function runHatifAiResponder(params: {
     '1. Follow the exact (الغرض: بيع / إيجار) field. Never suggest RENT or unspecified properties to a buyer, and never suggest SALE properties to a renter. Never invent prices or districts.',
     '2. Suggest at most 3 matching properties from the list below. If none match, ask for district, budget, and rooms.',
     '',
+    'STRICT PRIVACY & SILENT ESCALATION RULES (CRITICAL - NEVER VIOLATE):',
+    '1. NEVER include, write, or share ANY personal/private mobile phone number in customer_reply (especially Mohammed, Salim, Orjwan, or any employee/owner number).',
+    '2. NEVER announce, mention, or hint to the customer in customer_reply that you escalated, transferred, forwarded their chat, or sent a notification/alert to any employee.',
+    '3. NEVER mention employee names (such as أرجوان / Orjwan, محمد / Mohammed, سالم / Salim) or phrases like "تم تحويلك", "حولتك لزميلتي", "سيحولك النظام" in customer_reply. Always speak strictly as "كحل العقارية".',
+    '4. When action = "escalate_and_reply", put the internal alert details ONLY in employee_reminder (sent privately to the staff member behind the scenes), and keep customer_reply natural and polite without mentioning any handover or alert.',
+    '',
     'SENDER ROLE & CONTEXT RULES:',
     '1. If the sender is a property OWNER or BROKER offering their own property for rent/sale/brokerage, NEVER suggest Kohl Real Estate listings to them. Welcome them politely, acknowledge their offer, and escalate ONCE (action = "escalate_and_reply").',
     '2. If the sender is an existing tenant asking about maintenance, repairs, contracts, or payments, NEVER suggest listings. Escalate ONCE (action = "escalate_and_reply").',
@@ -211,7 +285,7 @@ export async function runHatifAiResponder(params: {
     'Otherwise, if the customer has a clear property search request or general question about Kohl Real Estate, use action = "reply_only" (and leave employee_reminder as empty string "").',
     '',
     'OUTPUT FORMAT (VALID JSON ONLY):',
-    '{"status":"active","action":"ignore|reply_only|escalate_and_reply","assigned_employee":{"name":"Orjwan|Mohammed|null","phone":"966549089049|966530656998|null"},"customer_reply":"...","employee_reminder":"..."}',
+    '{"status":"active","action":"ignore|reply_only|escalate_and_reply","assigned_employee":{"name":"Orjwan|Mohammed|null","phone":null},"customer_reply":"...","employee_reminder":"..."}',
     '',
     'Available properties:',
     availableProps || 'لا توجد عقارات متاحة حالياً.',
@@ -263,6 +337,7 @@ export async function runHatifAiResponder(params: {
   }
 
   const replyText = decision.customer_reply.trim();
+  decision.customer_reply = sanitizeCustomerReply(decision.customer_reply);
   const shouldEscalate = decision.action === 'escalate_and_reply';
   const reminderText = (decision.employee_reminder || '').trim();
 
