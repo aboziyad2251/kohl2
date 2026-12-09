@@ -19,6 +19,7 @@ export interface NavItem {
 export const navItems: NavItem[] = [
   // 1. الرئيسية
   { id: 'dashboard', group: 'home', label: 'لوحة التحكم', title: 'لوحة التحكم القيادية', href: '/dashboard', moduleKey: 'dashboard', icon: 'dashboard' },
+  { id: 'daily-operations', group: 'home', label: 'Dashboard Daily Operations', title: 'لوحة العمل اليومي - Dashboard Daily Operations', href: '/daily-operations', moduleKey: 'dashboard', icon: 'today', keywords: 'daily operations dashboard لوحة العمل اليومي هاتف اجندة' },
   { id: 'today', group: 'home', label: 'أعمال اليوم', title: 'أعمال اليوم والتنبيهات', href: '/today', moduleKey: 'portal-management', icon: 'today', keywords: 'تنبيهات متابعة اعتمادات متأخرات تقويم مواعيد' },
 
   // 2. العملاء والتسويق
