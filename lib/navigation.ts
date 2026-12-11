@@ -17,6 +17,7 @@ export interface NavItem {
 }
 
 export const navItems: NavItem[] = [
+  { id: 'orders', group: 'customers', label: 'رادار طلبات العملاء', title: 'رادار طلبات العملاء الذكي', href: '/customer-orders', moduleKey: 'customer-orders', icon: 'orders', keywords: 'طلبات عملاء رادار شراء إيجار ملاك' },
   // 1. الرئيسية
   { id: 'dashboard', group: 'home', label: 'لوحة التحكم', title: 'لوحة التحكم القيادية', href: '/dashboard', moduleKey: 'dashboard', icon: 'dashboard' },
   { id: 'daily-operations', group: 'home', label: 'Dashboard Daily Operations', title: 'لوحة العمل اليومي - Dashboard Daily Operations', href: '/daily-operations', moduleKey: 'dashboard', icon: 'today', keywords: 'daily operations dashboard لوحة العمل اليومي هاتف اجندة' },
@@ -50,7 +51,6 @@ export const navItems: NavItem[] = [
 const hiddenNavItems: NavItem[] = [
   { id: 'calendar', group: 'home', label: 'التقويم والمواعيد', title: 'التقويم والمواعيد', href: '/calendar', moduleKey: 'dashboard', icon: 'calendar' },
   { id: 'contracts', group: 'customers', label: 'العقود والإيجارات', title: 'مركز العقود والإيجارات', href: '/contracts', moduleKey: 'contracts', icon: 'contracts' },
-  { id: 'orders', group: 'customers', label: 'طلبات العملاء', title: 'طلبات العملاء العقارية', href: '/customer-orders', moduleKey: 'customer-orders', icon: 'orders' },
   { id: 'portals', group: 'office', label: 'بوابات العملاء', title: 'إدارة بوابات العملاء', href: '/portal-management', moduleKey: 'portal-management', icon: 'portals' },
   { id: 'services', group: 'properties', label: 'الخدمات والمعاملات', title: 'الخدمات العامة والمعاملات', href: '/general-services', moduleKey: 'general-services', icon: 'services' },
   { id: 'earnings', group: 'office', label: 'الأرباح والمعاملات', title: 'الأرباح والمعاملات المالية', href: '/financials/earnings', moduleKey: 'financials', icon: 'earnings' },
