@@ -24,6 +24,7 @@ export const navItems: NavItem[] = [
 
   // 2. العملاء والتسويق
   { id: 'crm', group: 'customers', label: 'علاقات العملاء', title: 'إدارة علاقات العملاء (CRM)', href: '/crm', moduleKey: 'crm', icon: 'crm', keywords: 'CRM صفقات اتصالات واتساب هاتف' },
+  { id: 'elite-match', group: 'customers', label: 'ترشيح النخبة (Top 20)', title: 'محرك ترشيح النخبة (Top 20)', href: '/elite-match', moduleKey: 'crm', icon: 'crm', keywords: 'ترشيح النخبة مطابقة ذكي top 20 عملاء' },
   { id: 'sales', group: 'customers', label: 'البيع والمطابقة', title: 'البيع وطلبات المشترين', href: '/sales', moduleKey: 'crm', icon: 'properties', keywords: 'شراء مشترين تسويق ترشيح مطابقة' },
   { id: 'rental-market', group: 'customers', label: 'التأجير والمطابقة', title: 'التأجير وطلبات المستأجرين', href: '/rental-market', moduleKey: 'crm', icon: 'properties', keywords: 'استئجار تسويق ترشيح مطابقة' },
   { id: 'leasing', group: 'customers', label: 'التأجير والمتابعة', title: 'التأجير ومتابعة العملاء', href: '/leasing', moduleKey: 'leasing', icon: 'contracts', keywords: 'يومي شهري سنوي حجوزات عقود متابعة مؤشرات' },
