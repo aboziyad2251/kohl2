@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server';
 import { z } from 'zod';
+import { withAudit } from '@/lib/audit/server';
 import { apiError, json, PortalError, requireIdentity } from '@/lib/portal/server';
 import { runOrdersBackfill } from '@/lib/orders/orderSenseEngine';
 
@@ -10,7 +11,7 @@ const bodySchema = z.object({
   runArchiveSweep: z.boolean().optional().default(true),
 });
 
-export async function POST(req: NextRequest) {
+async function POSTHandler(req: NextRequest) {
   try {
     const secret = req.headers.get('x-internal-secret');
     const validInternal = Boolean(process.env.HATIF_WEBHOOK_SECRET && secret === process.env.HATIF_WEBHOOK_SECRET);
@@ -22,3 +23,5 @@ export async function POST(req: NextRequest) {
     return apiError(err instanceof Error ? err : new PortalError(500, 'Backfill failed'));
   }
 }
+
+export const POST = withAudit(POSTHandler);

@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server';
 import { z } from 'zod';
+import { withAudit } from '@/lib/audit/server';
 import { adminClient, apiError, json, PortalError, requireIdentity } from '@/lib/portal/server';
 
 const STAFF_ROLES = ['ADMIN', 'CEO', 'EMPLOYEE', 'LEASING'];
@@ -12,7 +13,7 @@ const patchSchema = z.object({
   assigned_agent_name: z.string().nullable().optional(),
 });
 
-export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
+async function PATCHHandler(req: NextRequest, { params }: { params: { id: string } }) {
   try {
     const { profile } = await requireIdentity(req);
     if (!STAFF_ROLES.includes(profile.account.role)) throw new PortalError(403, 'صلاحية غير كافية');
@@ -58,3 +59,5 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     return json({ order: updated });
   } catch (err) { return apiError(err); }
 }
+
+export const PATCH = withAudit(PATCHHandler);

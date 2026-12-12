@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server';
 import { z } from 'zod';
+import { withAudit } from '@/lib/audit/server';
 import { adminClient, apiError, json, PortalError, requireIdentity } from '@/lib/portal/server';
 import { loadRadarWorkspace } from '@/lib/orders/radarServer';
 
@@ -27,7 +28,7 @@ export async function GET(req: NextRequest) {
     return json(await loadRadarWorkspace());
   } catch (err) { return apiError(err); }
 }
-export async function POST(req: NextRequest) {
+async function POSTHandler(req: NextRequest) {
   try {
     const { profile } = await requireIdentity(req);
     if (!STAFF_ROLES.includes(profile.account.role)) throw new PortalError(403, 'صلاحية غير كافية');
@@ -53,3 +54,5 @@ export async function POST(req: NextRequest) {
     return json({ order: data });
   } catch (err) { return apiError(err); }
 }
+
+export const POST = withAudit(POSTHandler);
