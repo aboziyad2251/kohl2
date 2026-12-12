@@ -1,11 +1,12 @@
 import { NextRequest } from 'next/server';
 import { z } from 'zod';
+import { withAudit } from '@/lib/audit/server';
 import { adminClient, apiError, json, PortalError, requireIdentity } from '@/lib/portal/server';
 
 const STAFF_ROLES = ['ADMIN', 'CEO', 'EMPLOYEE', 'LEASING'];
 const schema = z.object({ new_role: z.enum(['BUYER', 'TENANT', 'OWNER_LANDLORD', 'NOISE_OR_GREETING']) });
 
-export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
+async function POSTHandler(req: NextRequest, { params }: { params: { id: string } }) {
   try {
     const { profile } = await requireIdentity(req);
     if (!STAFF_ROLES.includes(profile.account.role)) throw new PortalError(403, 'صلاحية غير كافية');
@@ -34,3 +35,5 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     return json({ ok: true, new_role, linked_order_id: linkedOrderId });
   } catch (err) { return apiError(err); }
 }
+
+export const POST = withAudit(POSTHandler);

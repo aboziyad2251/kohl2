@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { withAudit } from '@/lib/audit/server';
 import { adminClient } from '@/lib/portal/server';
 import { sendHatifWhatsAppText } from '@/lib/integrations/hatif';
 import { getRiyadhScheduleState } from '@/lib/integrations/hatifAiResponder';
@@ -39,7 +40,7 @@ function resolveEmployeePhone(assignedName: string | null | undefined, fallbackP
   return { name: fallbackName, phone: fallbackPhone };
 }
 
-export async function POST(req: NextRequest) {
+async function POSTHandler(req: NextRequest) {
   const expected = (process.env.HATIF_WEBHOOK_SECRET || '').trim();
   const provided = (req.headers.get('x-internal-secret') || '').trim();
   if (!expected || provided !== expected) {
@@ -139,3 +140,5 @@ export async function POST(req: NextRequest) {
 
   return NextResponse.json({ checked: candidateIds.length, reminded });
 }
+
+export const POST = withAudit(POSTHandler);
