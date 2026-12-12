@@ -13,6 +13,7 @@ import {
   Calendar,
   Eye,
   Building,
+  Building2,
   Trash2,
   Pencil,
 } from 'lucide-react';
@@ -21,6 +22,7 @@ import { BrokerageAgreement, Property } from '@/lib/types';
 import NewBrokerageAgreementModal from '@/components/brokerage/NewBrokerageAgreementModal';
 import EditBrokerageModal from '@/components/contracts/EditBrokerageModal';
 import ConfirmDeleteModal from '@/components/common/ConfirmDeleteModal';
+import PromoteSupplyModal from '@/components/brokerage/PromoteSupplyModal';
 
 export default function BrokerageAgreementsPage() {
   const { brokerageAgreements, properties, lessors, addBrokerageAgreement, updateBrokerageAgreement, deleteBrokerageAgreement } = useData();
@@ -31,6 +33,7 @@ export default function BrokerageAgreementsPage() {
   const [isModalOpen, setIsModalOpen] = useDraftState('ui:isModalOpen', false);
   const [editAgreement, setEditAgreement] = useState<BrokerageAgreement | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
+  const [promoteTarget, setPromoteTarget] = useState<any | null>(null);
 
   const filteredAgreements = brokerageAgreements.filter((agreement) => {
     const matchesSearch =
@@ -146,11 +149,11 @@ export default function BrokerageAgreementsPage() {
                     </td>
 
                     <td className="p-4 font-semibold text-white">
-                      {property?.title || 'عقار مسجل'}
+                      {property?.title || (agreement as any).property_name || 'عقار مسجل'}
                     </td>
 
                     <td className="p-4 font-medium text-slate-200">
-                      {property?.lessor?.name || 'مؤجر مسجل'}
+                      {property?.lessor?.name || lessors.find((l) => l.id === agreement.lessor_id)?.name || (agreement as any).lessor_name || 'مؤجر مسجل'}
                     </td>
 
                     <td className="p-4 font-bold text-emerald-400">
@@ -169,6 +172,19 @@ export default function BrokerageAgreementsPage() {
                       <span className="px-2.5 py-1 rounded-md badge-active text-[11px] font-bold">
                         {agreement.ejar_status}
                       </span>
+                      {(agreement as any).supply_intake_stage === 'PROMOTED_TO_PROPERTY' || agreement.property_id ? (
+                        <span className="px-2 py-1 rounded-md bg-emerald-500/15 text-emerald-300 text-[11px] font-bold flex items-center gap-1">
+                          <CheckCircle2 className="w-3 h-3" /><span>مُرقّى للعقارات</span>
+                        </span>
+                      ) : (
+                        <button
+                          onClick={() => setPromoteTarget(agreement)}
+                          className="px-2.5 py-1 rounded-md bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-emerald-300 text-[11px] font-bold flex items-center gap-1 transition"
+                          title="اعتماد وترقية إلى العقارات المتاحة"
+                        >
+                          <Building2 className="w-3 h-3" /><span>ترقية للعقارات</span>
+                        </button>
+                      )}
                       <button
                         onClick={() => setEditAgreement(agreement)}
                         className="p-1 rounded bg-sky-500/10 hover:bg-sky-500/20 text-sky-400 transition"
@@ -211,6 +227,13 @@ export default function BrokerageAgreementsPage() {
         properties={properties}
         lessors={lessors}
         onSuccess={updateBrokerageAgreement}
+      />
+
+      <PromoteSupplyModal
+        agreement={promoteTarget}
+        lessor={lessors.find((l) => l.id === promoteTarget?.lessor_id)}
+        onClose={() => setPromoteTarget(null)}
+        onPromoted={() => { setPromoteTarget(null); window.location.reload(); }}
       />
 
       <ConfirmDeleteModal
