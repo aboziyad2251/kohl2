@@ -8,6 +8,7 @@ import {
   RotateCcw,
   Trash2,
   Copy,
+  Send,
   ExternalLink,
   Lock,
   Building2,
@@ -102,9 +103,11 @@ export default function OrderIntelligenceDrawer({
     alreadyRouted?: boolean;
   } | null>(null);
   const [ownerWaScript, setOwnerWaScript] = useState('');
+  const [hatifSent, setHatifSent] = useState<{ order?: string; owner?: string }>({});
 
   useEffect(() => {
     setLiveOrder(order);
+    setHatifSent({});
     if (order) {
       setCustomerName(order.customer_name || '');
       setCategory(order.category || 'سكني');
@@ -278,6 +281,26 @@ export default function OrderIntelligenceDrawer({
     ) : null;
 
   const rawPhone = String(liveOrder?.canonical_phone || liveOrder?.customer_phone || signal?.canonical_phone || '').replace(/\D/g, '');
+  const isIn24h = (liveOrder?.whatsapp_window_status || signal?.whatsapp_window_status) === 'IN_24H';
+  const sendViaHatif = async (context: 'DEMAND_RADAR' | 'OWNER_SUPPLY', text: string) => {
+    if (!rawPhone || !text.trim()) return;
+    const key = context === 'OWNER_SUPPLY' ? 'hatif_owner' : 'hatif_order';
+    setBusyAction(key);
+    try {
+      await portalRequest('/api/integrations/hatif/send-manual', {
+        method: 'POST',
+        body: JSON.stringify({
+          phone: rawPhone, message: text.trim(),
+          orderId: liveOrder?.id || null, leadId: liveOrder?.lead_id || signal?.lead_id || null,
+          context, openConversation: true,
+        }),
+      });
+      const ts = new Date().toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' });
+      setHatifSent((prev) => ({ ...prev, [context === 'OWNER_SUPPLY' ? 'owner' : 'order']: ts }));
+      onToast('تم الإرسال المباشر عبر هاتف وتسجيل المتابعة ✓');
+      await onRefresh();
+    } catch (e: any) { onToast(e?.message || 'تعذر الإرسال عبر هاتف'); } finally { setBusyAction(null); }
+  };
   const waHref = (text: string) =>
     rawPhone ? `https://wa.me/${rawPhone}?text=${encodeURIComponent(text)}` : '#';
 
@@ -535,6 +558,21 @@ export default function OrderIntelligenceDrawer({
                   className="w-full rounded-xl bg-slate-900 border border-slate-800 focus:border-teal-400 outline-none p-3 text-slate-100 leading-relaxed"
                 />
                 <div className="flex flex-wrap items-center gap-2">
+                  {isIn24h ? (
+                    <button
+                      type="button"
+                      disabled={busyAction !== null || !waDraft.trim()}
+                      onClick={() => sendViaHatif('DEMAND_RADAR', waDraft)}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white px-4 py-2 font-extrabold"
+                    >
+                      {busyAction === 'hatif_order' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                      {hatifSent.order ? `تم الإرسال عبر هاتف (${hatifSent.order}) ✓` : 'إرسال مباشر عبر هاتف'}
+                    </button>
+                  ) : (
+                    <span className="text-[11px] text-amber-300/90 bg-amber-500/10 border border-amber-500/30 rounded-xl px-3 py-1.5">
+                      انتهت نافذة 24س — استخدم النسخ أو واتساب ويب
+                    </span>
+                  )}
                   <button
                     type="button"
                     onClick={() => copyText(waDraft, 'تم نسخ مسودة الواتساب')}
@@ -818,6 +856,21 @@ export default function OrderIntelligenceDrawer({
                   className="w-full rounded-xl bg-slate-900 border border-slate-800 focus:border-teal-400 outline-none p-3 text-slate-100 leading-relaxed"
                 />
                 <div className="flex flex-wrap items-center gap-2">
+                  {isIn24h ? (
+                    <button
+                      type="button"
+                      disabled={busyAction !== null || !ownerWaScript.trim()}
+                      onClick={() => sendViaHatif('OWNER_SUPPLY', ownerWaScript)}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white px-4 py-2 font-extrabold"
+                    >
+                      {busyAction === 'hatif_owner' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                      {hatifSent.owner ? `تم الإرسال عبر هاتف (${hatifSent.owner}) ✓` : 'إرسال مباشر عبر هاتف'}
+                    </button>
+                  ) : (
+                    <span className="text-[11px] text-amber-300/90 bg-amber-500/10 border border-amber-500/30 rounded-xl px-3 py-1.5">
+                      انتهت نافذة 24س — استخدم النسخ أو واتساب ويب
+                    </span>
+                  )}
                   <button
                     type="button"
                     onClick={() => copyText(ownerWaScript, 'تم نسخ رسالة طلب الصك وموافقة فال')}
