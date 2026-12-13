@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { portalRequest } from '@/lib/portal/client';
+import { useData } from '@/context/DataContext';
 
 interface HatifContact {
   id: string;
@@ -103,8 +104,11 @@ function parseGoogleMapsUrl(raw: string): string | null {
 }
 
 export default function PropertyViewingPage() {
-  const [contacts, setContacts] = useState<HatifContact[]>([]);
-  const [properties, setProperties] = useState<PropertyItem[]>([]);
+  const dataCtx = useData() as Record<string, any>;
+  const DRAFT_KEY = 'kohl:property-viewing:draft:v1';
+  const [hydrated, setHydrated] = useState(false);
+  const [apiContacts, setApiContacts] = useState<HatifContact[]>([]);
+  const [apiProperties, setApiProperties] = useState<PropertyItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
 
@@ -137,8 +141,8 @@ export default function PropertyViewingPage() {
       const res = await portalRequest<{ contacts: HatifContact[]; properties: PropertyItem[] }>(
         '/api/property-viewing/sources'
       );
-      setContacts(res.contacts || []);
-      setProperties(res.properties || []);
+      setApiContacts(res.contacts || []);
+      setApiProperties(res.properties || []);
     } catch (e: unknown) {
       setLoadError(e instanceof Error ? e.message : 'تعذر تحميل بيانات هاتف والعقارات');
     } finally {
@@ -149,6 +153,90 @@ export default function PropertyViewingPage() {
   useEffect(() => {
     loadSources();
   }, []);
+
+  const properties = useMemo<PropertyItem[]>(() => {
+    const map = new Map<string, PropertyItem>();
+    for (const pr of apiProperties) map.set(pr.id, pr);
+    for (const pr of (dataCtx?.properties || [])) {
+      if (pr?.id && !map.has(pr.id)) {
+        map.set(pr.id, { ...pr, property_name: pr.property_name || pr.title || null });
+      }
+    }
+    return Array.from(map.values());
+  }, [apiProperties, dataCtx?.properties]);
+
+  const contacts = useMemo<HatifContact[]>(() => {
+    const map = new Map<string, HatifContact>();
+    const canon = (raw: string) => {
+      const d = normAr(raw).replace(/\D/g, '');
+      if (/^009665\d{8}$/.test(d)) return d.slice(2);
+      if (/^9665\d{8}$/.test(d)) return d;
+      if (/^05\d{8}$/.test(d)) return '966' + d.slice(1);
+      if (/^5\d{8}$/.test(d)) return '966' + d;
+      return d;
+    };
+    const add = (c: HatifContact) => {
+      const k = canon(c.canonical_phone || c.phone);
+      if (!k || k.length < 8) return;
+      if (!map.has(k)) map.set(k, { ...c, canonical_phone: k });
+    };
+    for (const c of apiContacts) add(c);
+    for (const l of (dataCtx?.crmLeads || [])) {
+      if (l?.phone) add({ id: l.id, name: l.name || l.phone, phone: l.phone, canonical_phone: canon(l.phone), channel: l.source === 'PHONE' ? 'مكالمة هاتف' : l.source === 'WHATSAPP' ? 'واتساب هاتف' : 'عميل CRM', is_hatif: true, last_activity_at: l.created_at || '', preferred_city: l.preferred_city, preferred_district: l.preferred_district, preferred_property_type: l.preferred_property_type, budget_max: l.budget_max, notes: l.notes });
+    }
+    for (const t of (dataCtx?.tenants || [])) {
+      if (t?.phone) add({ id: `ctx-t-${t.id}`, name: t.name || t.phone, phone: t.phone, canonical_phone: canon(t.phone), channel: 'مستأجر', is_hatif: false, last_activity_at: t.created_at || '', notes: t.notes });
+    }
+    for (const lr of (dataCtx?.lessors || [])) {
+      if (lr?.phone) add({ id: `ctx-l-${lr.id}`, name: lr.name || lr.phone, phone: lr.phone, canonical_phone: canon(lr.phone), channel: 'مالك', is_hatif: false, last_activity_at: lr.created_at || '' });
+    }
+    for (const ct of (dataCtx?.contracts || [])) {
+      if (ct?.tenant_phone) add({ id: `ctx-c-${ct.id}`, name: ct.tenant_name || ct.tenant_phone, phone: ct.tenant_phone, canonical_phone: canon(ct.tenant_phone), channel: 'عقد إيجار', is_hatif: false, last_activity_at: ct.created_at || '', linked_property_id: ct.property_id, budget_max: ct.rent_amount });
+    }
+    return Array.from(map.values());
+  }, [apiContacts, dataCtx?.crmLeads, dataCtx?.tenants, dataCtx?.lessors, dataCtx?.contracts]);
+
+  // Restore saved draft when returning from another page
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(DRAFT_KEY);
+      if (raw) {
+        const d = JSON.parse(raw);
+        if (typeof d.clientName === 'string') setClientName(d.clientName);
+        if (typeof d.phoneNumber === 'string') setPhoneNumber(d.phoneNumber);
+        if (typeof d.address === 'string') setAddress(d.address);
+        if (typeof d.mapsUrl === 'string') setMapsUrl(d.mapsUrl);
+        if (d.propertyMode === 'database' || d.propertyMode === 'manual') setPropertyMode(d.propertyMode);
+        if (typeof d.selectedPropertyId === 'string') setSelectedPropertyId(d.selectedPropertyId);
+        if (typeof d.propertyType === 'string') setPropertyType(d.propertyType);
+        if (typeof d.district === 'string') setDistrict(d.district);
+        if (typeof d.area === 'string') setArea(d.area);
+        if (typeof d.price === 'string') setPrice(d.price);
+        if (typeof d.unitOrAdNumber === 'string') setUnitOrAdNumber(d.unitOrAdNumber);
+        if (typeof d.notes === 'string') setNotes(d.notes);
+      }
+    } catch {}
+    setHydrated(true);
+  }, []);
+
+  // Auto-save draft on every change
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      window.localStorage.setItem(DRAFT_KEY, JSON.stringify({
+        clientName, phoneNumber, address, mapsUrl, propertyMode,
+        selectedPropertyId, propertyType, district, area, price, unitOrAdNumber, notes,
+      }));
+    } catch {}
+  }, [hydrated, clientName, phoneNumber, address, mapsUrl, propertyMode, selectedPropertyId, propertyType, district, area, price, unitOrAdNumber, notes]);
+
+  const handleClearDraft = () => {
+    setClientName(''); setPhoneNumber(''); setAddress(''); setMapsUrl('');
+    setSelectedPropertyId(''); setPropertyType(''); setDistrict('');
+    setArea(''); setPrice(''); setUnitOrAdNumber(''); setNotes('');
+    try { window.localStorage.removeItem(DRAFT_KEY); } catch {}
+  };
+
 
   useEffect(() => {
     const onClickOutside = (e: MouseEvent) => {
@@ -374,6 +462,14 @@ export default function PropertyViewingPage() {
           </button>
           <button
             type="button"
+            onClick={handleClearDraft}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 transition"
+          >
+            <X className="w-3.5 h-3.5" />
+            <span>مسح النموذج</span>
+          </button>
+          <button
+            type="button"
             onClick={handleCopySummary}
             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700 transition"
           >
@@ -416,6 +512,27 @@ export default function PropertyViewingPage() {
               <span>بيانات العميل / المعاين (مرتبط بهاتف)</span>
             </h2>
 
+            <div className="space-y-1.5">
+              <label className="block text-xs font-semibold text-slate-700">
+                اختيار سريع من عملاء CRM / هاتف ({contacts.length} رقم متاح)
+              </label>
+              <select
+                value=""
+                onChange={(e) => {
+                  const found = contacts.find((c) => c.id === e.target.value);
+                  if (found) selectHatifContact(found);
+                }}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-amber-500 focus:outline-none"
+              >
+                <option value="">— اختر عميلاً من الـ CRM أو هاتف لتعبئة بياناته تلقائياً ({contacts.length}) —</option>
+                {contacts.slice(0, 300).map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} · {c.phone || `+${c.canonical_phone}`} ({c.channel})
+                  </option>
+                ))}
+              </select>
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {/* Searchable Hatif Phone Input */}
               <div className="relative" ref={dropdownRef}>
@@ -434,7 +551,7 @@ export default function PropertyViewingPage() {
                       setHatifOpen(true);
                     }}
                     placeholder="05XXXXXXXX أو ابحث بالاسم"
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 pr-9 pl-8 py-2 text-xs text-white text-right focus:border-amber-500 focus:outline-none"
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 pr-9 pl-8 py-2 text-xs text-slate-900 text-right focus:border-amber-500 focus:outline-none"
                   />
                   {phoneNumber && (
                     <button
@@ -449,8 +566,8 @@ export default function PropertyViewingPage() {
                 </div>
 
                 {hatifOpen && (
-                  <div className="absolute z-30 mt-1.5 max-h-60 w-full overflow-y-auto rounded-xl border border-slate-700 bg-slate-950 shadow-2xl">
-                    <div className="sticky top-0 bg-slate-900 px-3 py-1.5 text-[10px] text-slate-400 border-b border-slate-800 flex justify-between">
+                  <div className="absolute z-30 mt-1.5 max-h-60 w-full overflow-y-auto rounded-xl border border-slate-700 bg-white text-slate-900 shadow-2xl">
+                    <div className="sticky top-0 bg-slate-100 px-3 py-1.5 text-[10px] text-slate-600 border-b border-slate-800 flex justify-between">
                       <span>أرقام CRM وهاتف ({filteredContacts.length} من {contacts.length})</span>
                       <span>اختر للتعبئة التلقائية</span>
                     </div>
@@ -464,10 +581,10 @@ export default function PropertyViewingPage() {
                           key={c.id}
                           type="button"
                           onClick={() => selectHatifContact(c)}
-                          className="w-full px-3 py-2 text-right hover:bg-slate-800/80 border-b border-slate-800/60 flex items-center justify-between gap-2 transition"
+                          className="w-full px-3 py-2 text-right hover:bg-amber-50 border-b border-slate-200 flex items-center justify-between gap-2 transition"
                         >
                           <div className="min-w-0">
-                            <p className="text-xs font-bold text-white truncate">{c.name}</p>
+                            <p className="text-xs font-bold text-slate-900 truncate">{c.name}</p>
                             <p className="text-[11px] text-slate-400 font-mono" dir="ltr">
                               {c.phone || `+${c.canonical_phone}`}
                             </p>
@@ -496,7 +613,7 @@ export default function PropertyViewingPage() {
                   value={clientName}
                   onChange={(e) => setClientName(e.target.value)}
                   placeholder="اسم العميل أو المعاين"
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-900 focus:border-amber-500 focus:outline-none"
                 />
               </div>
             </div>
@@ -516,7 +633,7 @@ export default function PropertyViewingPage() {
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
                 placeholder="المدينة، الحي، اسم الشارع أو وصف قريب"
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-900 focus:border-amber-500 focus:outline-none"
               />
             </div>
 
@@ -531,7 +648,7 @@ export default function PropertyViewingPage() {
                   value={mapsUrl}
                   onChange={(e) => setMapsUrl(e.target.value)}
                   placeholder="https://maps.app.goo.gl/... أو https://maps.google.com/?q=..."
-                  className="flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
+                  className="flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-900 focus:border-amber-500 focus:outline-none"
                 />
                 {validMapsUrl && (
                   <a
@@ -591,13 +708,13 @@ export default function PropertyViewingPage() {
                     value={propertySearch}
                     onChange={(e) => setPropertySearch(e.target.value)}
                     placeholder="ابحث باسم العقار، الحي، الكود أو رقم الترخيص..."
-                    className="w-full rounded-lg border border-slate-700 bg-slate-900 pr-8 pl-3 py-1.5 text-xs text-white focus:border-amber-500 focus:outline-none"
+                    className="w-full rounded-lg border border-slate-700 bg-slate-900 pr-8 pl-3 py-1.5 text-xs text-slate-900 focus:border-amber-500 focus:outline-none"
                   />
                 </div>
                 <select
                   value={selectedPropertyId}
                   onChange={(e) => selectDatabaseProperty(e.target.value)}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-900 focus:border-amber-500 focus:outline-none"
                 >
                   <option value="">— اختر عقاراً لتعبئة البيانات تلقائياً ({filteredProperties.length}) —</option>
                   {filteredProperties.map((p) => (
@@ -618,7 +735,7 @@ export default function PropertyViewingPage() {
                   value={propertyType}
                   onChange={(e) => setPropertyType(e.target.value)}
                   placeholder="مثال: شقة للإيجار / فيلا للبيع"
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-900"
                 />
               </div>
               <div>
@@ -628,7 +745,7 @@ export default function PropertyViewingPage() {
                   value={district}
                   onChange={(e) => setDistrict(e.target.value)}
                   placeholder="مثال: جدة - حي السلامة"
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-900"
                 />
               </div>
               <div>
@@ -638,7 +755,7 @@ export default function PropertyViewingPage() {
                   value={area}
                   onChange={(e) => setArea(e.target.value)}
                   placeholder="مثال: 180 م²"
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-900"
                 />
               </div>
               <div>
@@ -648,7 +765,7 @@ export default function PropertyViewingPage() {
                   value={price}
                   onChange={(e) => setPrice(e.target.value)}
                   placeholder="مثال: 55,000 ر.س سنوياً"
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-900"
                 />
               </div>
               <div className="sm:col-span-2">
@@ -658,7 +775,7 @@ export default function PropertyViewingPage() {
                   value={unitOrAdNumber}
                   onChange={(e) => setUnitOrAdNumber(e.target.value)}
                   placeholder="مثال: وحدة 12 أو رقم ترخيص فال"
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-900"
                 />
               </div>
               <div className="sm:col-span-2">
@@ -668,7 +785,7 @@ export default function PropertyViewingPage() {
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   placeholder="تفاصيل الغرف، المداخل، شروط المعاينة أو وقت الزيارة..."
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-900"
                 />
               </div>
             </div>
