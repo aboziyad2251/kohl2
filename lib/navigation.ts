@@ -18,6 +18,7 @@ export interface NavItem {
 
 export const navItems: NavItem[] = [
   { id: 'orders', group: 'customers', label: 'رادار طلبات العملاء', title: 'رادار طلبات العملاء الذكي', href: '/customer-orders', moduleKey: 'customer-orders', icon: 'orders', keywords: 'طلبات عملاء رادار شراء إيجار ملاك' },
+  { id: 'property-viewing', group: 'customers', label: 'معاينة العقار', title: 'معاينة العقار وطباعة بطاقة الموقع', href: '/property-viewing', moduleKey: 'crm', icon: 'map', keywords: 'معاينة عقار موقع خرائط قوقل هاتف pdf' },
   // 1. الرئيسية
   { id: 'dashboard', group: 'home', label: 'لوحة التحكم', title: 'لوحة التحكم القيادية', href: '/dashboard', moduleKey: 'dashboard', icon: 'dashboard' },
   { id: 'daily-operations', group: 'home', label: 'Dashboard Daily Operations', title: 'لوحة العمل اليومي - Dashboard Daily Operations', href: '/daily-operations', moduleKey: 'dashboard', icon: 'today', keywords: 'daily operations dashboard لوحة العمل اليومي هاتف اجندة' },
