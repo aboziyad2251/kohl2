@@ -26,6 +26,12 @@ interface HatifContact {
   channel: string;
   is_hatif: boolean;
   last_activity_at: string;
+  linked_property_id?: string | null;
+  preferred_city?: string | null;
+  preferred_district?: string | null;
+  preferred_property_type?: string | null;
+  budget_max?: number | null;
+  notes?: string | null;
 }
 
 interface PropertyItem {
@@ -153,17 +159,29 @@ export default function PropertyViewingPage() {
     document.addEventListener('mousedown', onClickOutside);
     return () => document.removeEventListener('mousedown', onClickOutside);
   }, []);
+  const corePhoneDigits = (raw: string) => {
+    let d = normAr(raw).replace(/\D/g, '');
+    if (d.startsWith('00966')) d = d.slice(5);
+    else if (d.startsWith('966')) d = d.slice(3);
+    if (d.startsWith('0')) d = d.slice(1);
+    return d;
+  };
+
   const filteredContacts = useMemo(() => {
     const q = normAr(phoneNumber);
-    if (!q) return contacts.slice(0, 25);
+    if (!q) return contacts.slice(0, 80);
     const digits = q.replace(/\D/g, '');
+    const coreQ = corePhoneDigits(q);
     return contacts
       .filter((c) => {
-        const nameHit = normAr(c.name).includes(q);
-        const phoneHit = digits ? c.canonical_phone.includes(digits) || normAr(c.phone).includes(digits) : false;
+        const nameHit = normAr(c.name).includes(q) || normAr(c.channel).includes(q);
+        const cCore = corePhoneDigits(c.canonical_phone || c.phone);
+        const phoneHit =
+          (digits ? c.canonical_phone.includes(digits) || normAr(c.phone).includes(digits) : false) ||
+          (coreQ.length >= 3 ? cCore.includes(coreQ) : false);
         return nameHit || phoneHit;
       })
-      .slice(0, 25);
+      .slice(0, 80);
   }, [contacts, phoneNumber]);
 
   const filteredProperties = useMemo(() => {
@@ -180,10 +198,19 @@ export default function PropertyViewingPage() {
 
   const selectHatifContact = (c: HatifContact) => {
     setPhoneNumber(c.phone || `+${c.canonical_phone}`);
-    if (c.name && !c.name.startsWith('عميل هاتف')) {
-      setClientName(c.name);
-    } else if (!clientName.trim()) {
-      setClientName(c.name);
+    if (c.name) setClientName(c.name);
+    if (c.linked_property_id && properties.some((pr) => pr.id === c.linked_property_id)) {
+      setPropertyMode('database');
+      selectDatabaseProperty(c.linked_property_id);
+    } else {
+      const loc = [c.preferred_city, c.preferred_district].filter(Boolean).join(' - ');
+      if (loc && !district.trim()) setDistrict(loc);
+      if (loc && !address.trim()) setAddress(loc);
+      if (c.preferred_property_type && !propertyType.trim()) setPropertyType(c.preferred_property_type);
+      if (c.budget_max && Number(c.budget_max) > 0 && !price.trim()) {
+        setPrice(`${Number(c.budget_max).toLocaleString('en-US')} ر.س`);
+      }
+      if (c.notes && !notes.trim()) setNotes(c.notes);
     }
     setHatifOpen(false);
   };
@@ -424,7 +451,7 @@ export default function PropertyViewingPage() {
                 {hatifOpen && (
                   <div className="absolute z-30 mt-1.5 max-h-60 w-full overflow-y-auto rounded-xl border border-slate-700 bg-slate-950 shadow-2xl">
                     <div className="sticky top-0 bg-slate-900 px-3 py-1.5 text-[10px] text-slate-400 border-b border-slate-800 flex justify-between">
-                      <span>جهات اتصال هاتف ({filteredContacts.length})</span>
+                      <span>أرقام CRM وهاتف ({filteredContacts.length} من {contacts.length})</span>
                       <span>اختر للتعبئة التلقائية</span>
                     </div>
                     {filteredContacts.length === 0 ? (
