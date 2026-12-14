@@ -28,7 +28,7 @@ async function processHatifBackground(kind: string, rawBody: string) {
       return;
     }
     if (data && !data.duplicate && data.lead_id) {
-      void senseSinglePhoneBackground(event.phone).catch((e) => console.error('orderSense bg:', e));
+      void Promise.resolve().then(() => senseSinglePhoneBackground(event.phone)).catch((e) => console.error('hatif orderSense bg:', e));
       try {
         await runHatifAutoMatch({
           leadId: data.lead_id,
