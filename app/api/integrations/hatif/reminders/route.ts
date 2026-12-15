@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { withAudit } from '@/lib/audit/server';
 import { adminClient } from '@/lib/portal/server';
-import { sendHatifWhatsAppText } from '@/lib/integrations/hatif';
+import { sendHatifWhatsAppTemplate, sendHatifWhatsAppText } from '@/lib/integrations/hatif';
 import { getRiyadhScheduleState } from '@/lib/integrations/hatifAiResponder';
 
 const FOUR_HOURS_MS = 4 * 60 * 60 * 1000;
@@ -118,10 +118,20 @@ async function POSTHandler(req: NextRequest) {
       `العميل: ${lead.name || byLead[lead.id]?.leadName || 'عميل'} (${lead.phone || 'بدون رقم'})\n` +
       `يرجى الرد على العميل، أو إغلاق المحادثة في النظام (WON/LOST)، أو اتخاذ الإجراء المناسب لخدمة العميل.`;
 
-    await sendHatifWhatsAppText({
+    const cleanReminderDetail = `تذكير خدمة عملاء (مر 4 ساعات) — العميل: ${lead.name || byLead[lead.id]?.leadName || 'عميل'} (${lead.phone || 'بدون رقم'}) — يرجى الرد أو إغلاق المحادثة WON/LOST أو اتخاذ إجراء لخدمة العميل`.replace(/\s+/g, ' ').trim();
+    await sendHatifWhatsAppTemplate({
       toNumber: target.phone,
-      text: reminderMsg,
+      templateName: 'call_details_followup',
+      language: 'ar',
+      bodyValues: [`نظام المتابعة (${target.name})`, cleanReminderDetail],
       openConversation: false,
+    }).catch(async (tplErr) => {
+      console.warn('4h reminder template fallback to text:', tplErr?.message || tplErr);
+      return sendHatifWhatsAppText({
+        toNumber: target.phone,
+        text: reminderMsg,
+        openConversation: false,
+      });
     }).catch((err) => console.error('4h reminder WhatsApp send error:', err));
 
     await client.from('crm_activities').insert({

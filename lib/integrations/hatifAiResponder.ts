@@ -1,5 +1,5 @@
 import { adminClient } from '@/lib/portal/server';
-import { sendHatifWhatsAppText } from '@/lib/integrations/hatif';
+import { sendHatifWhatsAppTemplate, sendHatifWhatsAppText } from '@/lib/integrations/hatif';
 
 const FOUR_HOURS_MS = 4 * 60 * 60 * 1000;
 const DEDUP_RECENT_AI_MS = 90 * 1000;
@@ -528,10 +528,20 @@ export async function runHatifAiResponder(params: {
       });
 
       if (shouldEscalate && reminderText) {
-        await sendHatifWhatsAppText({
+        const cleanDetail = `${params.leadName} (${params.phone || 'بدون رقم'}) — ${reminderText}`.replace(/\s+/g, ' ').trim();
+        await sendHatifWhatsAppTemplate({
           toNumber: onDuty.phone,
-          text: `🔔 تنبيه متابعة عميل (${onDuty.name})\n${reminderText}`,
+          templateName: 'call_details_followup',
+          language: 'ar',
+          bodyValues: [`مساعد كحل الذكي (${onDuty.name})`, cleanDetail],
           openConversation: false,
+        }).catch(async (tplErr) => {
+          console.warn('hatifAiResponder template alert fallback to text:', tplErr?.message || tplErr);
+          return sendHatifWhatsAppText({
+            toNumber: onDuty.phone,
+            text: `🔔 تنبيه متابعة عميل (${onDuty.name})\n${reminderText}`,
+            openConversation: false,
+          });
         }).catch((err) => console.error('hatifAiResponder employee alert error:', err));
 
         await client.from('crm_activities').insert({

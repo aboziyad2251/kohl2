@@ -49,3 +49,32 @@ export async function sendHatifWhatsAppText(params:{toNumber:string;text:string;
  if(!r.ok){const errText=await r.text().catch(()=>'');throw new HatifError(r.status,'فشل إرسال واتساب عبر هاتف: '+errText.slice(0,200));}
  return await r.json();
 }
+
+export async function sendHatifWhatsAppTemplate(params:{
+ toNumber:string;
+ templateName:string;
+ language?:string;
+ bodyValues:string[];
+ openConversation?:boolean;
+}){
+ const accessToken=await getHatifAccessToken();
+ const cleanValues=params.bodyValues.map(v=>String(v||'').replace(/\s+/g,' ').trim().slice(0,950));
+ const r=await fetch('https://api.voxa.sa/v1/whatsapp/service-account/sendTemplate',{
+  method:'POST',
+  headers:{Authorization:'Bearer '+accessToken,'Content-Type':'application/json','User-Agent':'KohlCRM/1.0'},
+  body:JSON.stringify({
+   channelId:hatifScope.channel,
+   toNumber:params.toNumber,
+   templateName:params.templateName,
+   language:params.language||'ar',
+   openConversation:params.openConversation??false,
+   parameters:[{type:2,values:cleanValues.map(text=>({type:'text',text}))}]
+  }),
+  cache:'no-store',
+  signal:AbortSignal.timeout(10000),
+  redirect:'error'
+ });
+ if(r.status===401)token=undefined;
+ if(!r.ok){const errText=await r.text().catch(()=>'');throw new HatifError(r.status,'فشل إرسال قالب واتساب عبر هاتف: '+errText.slice(0,200));}
+ return await r.json();
+}
