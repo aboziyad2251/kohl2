@@ -158,6 +158,16 @@ export interface BrokerageAgreement {
   assigned_agent_id?: string;
   assigned_agent_name?: string;
   is_archived?: boolean;
+    deal_amount?: number | null;
+  property_name?: string | null;
+  lessor_name?: string | null;
+  deed_number?: string | null;
+  national_id_or_cr?: string | null;
+  completion_status?: 'COMPLETE' | 'PENDING_COMPLETION';
+  completion_tag?: string;
+  pending_fields?: string[];
+  routed_department?: string | null;
+  target_path?: string | null;
   created_at?: string;
 }
 

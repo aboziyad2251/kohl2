@@ -490,7 +490,7 @@ export default function PropertyManagementPage() {
                             <Phone className="w-3 h-3 text-emerald-400" />
                             <span className="dir-ltr">{prop.lessor_phone}</span>
                             <a
-                              href={`https://wa.me/966${prop.lessor_phone.replace(/^0/, '')}`}
+                              href={`tel:+966${prop.lessor_phone.replace(/^0/, '')}`}
                               target="_blank"
                               rel="noreferrer"
                               className="text-emerald-400 hover:text-emerald-300 transition"

@@ -55,6 +55,12 @@ export default function NewBrokerageAgreementModal({
         expiry_date: data.expiry_date,
         ejar_status: 'Active',
         file_url: brokerageAttachmentReference(data.file_url),
+        completion_status: 'PENDING_COMPLETION' as const,
+        completion_tag: 'قيد الاستكمال',
+        pending_fields: [
+          ...(!String((data as Record<string, unknown>).national_id_or_cr || '').trim() ? ['رقم الهوية'] : []),
+          ...(!String((data as Record<string, unknown>).deed_number || '').trim() ? ['رقم الصك'] : []),
+        ],
         property: prop,
         lessor: prop?.lessor,
         created_at: new Date().toISOString(),

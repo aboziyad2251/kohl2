@@ -93,7 +93,7 @@ export const brokerageAgreementSchema = z.object({
 // 8. إضافة مؤجر جديد (Lessor Form Schema)
 export const lessorFormSchema = z.object({
   name: z.string().min(3, 'الاسم الكامل مطلوب'),
-  national_id_or_cr: z.string().min(10, 'الهوية الوطنية (10 أرقام) أو السجل التجاري (10 أرقام)'),
+  national_id_or_cr: z.string().optional().or(z.literal('')),
   phone: z.string().regex(/^(05|\+9665)\d{8}$/, 'يرجى كتابة رقم جوال سعودي صحيح (مثال: 0501234567)'),
   email: z.string().email('البريد الإلكتروني غير صحيح').optional().or(z.literal('')),
 });
@@ -134,3 +134,38 @@ export type BrokerageAgreementInput = z.infer<typeof brokerageAgreementSchema>;
 export type LessorFormInput = z.infer<typeof lessorFormSchema>;
 export type RepresentativeFormInput = z.infer<typeof representativeFormSchema>;
 export type CustomerOrderInput = z.infer<typeof customerOrderSchema>;
+
+
+export const OWNER_OFFER_CLASSIFICATIONS = [
+  'مالك عقار بيع',
+  'مالك عقار تأجير',
+] as const;
+
+export const CLIENT_REQUEST_CLASSIFICATIONS = [
+  'طالب عقار شراء',
+  'طالب عقار تأجير',
+  'طالب أرض',
+  'طالب عمارة شراء',
+  'طالب عمارة تأجير',
+  'طالب إدارة أملاك',
+] as const;
+
+export const RADAR_CLASSIFICATIONS = [
+  ...OWNER_OFFER_CLASSIFICATIONS,
+  ...CLIENT_REQUEST_CLASSIFICATIONS,
+] as const;
+
+export type RadarClassification = (typeof RADAR_CLASSIFICATIONS)[number];
+
+export function isPropertyManagementRequest(classification?: string | null): boolean {
+  return String(classification || '').trim() === 'طالب إدارة أملاك';
+}
+
+export function getCompletionStatus(params: {
+  nationalId?: string | null;
+  deedNumber?: string | null;
+}): 'COMPLETE' | 'PENDING_COMPLETION' {
+  const hasId = Boolean(String(params.nationalId || '').trim());
+  const hasDeed = Boolean(String(params.deedNumber || '').trim());
+  return hasId && hasDeed ? 'COMPLETE' : 'PENDING_COMPLETION';
+}

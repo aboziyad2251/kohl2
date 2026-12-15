@@ -1,3 +1,4 @@
+import { canonicalSaudiPhone, normalizeSaudiPhone } from '@/lib/phone';
 import { NextRequest } from 'next/server';
 import { adminClient, apiError, json, PortalError, requireIdentity } from '@/lib/portal/server';
 

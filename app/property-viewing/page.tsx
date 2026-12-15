@@ -1,3 +1,4 @@
+import { canonicalSaudiPhone, normalizeSaudiPhone } from '@/lib/phone';
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -106,6 +107,13 @@ function parseGoogleMapsUrl(raw: string): string | null {
 export default function PropertyViewingPage() {
   const dataCtx = useData() as Record<string, any>;
   const DRAFT_KEY = 'kohl:property-viewing:draft:v1';
+
+  const [postDecisionStatus, setPostDecisionStatus] = useState<'بانتظار القرار' | 'مهتم / جاد' | 'تم الحجز / الاتفاق' | 'مرفوض / غير مناسب' | 'تأجيل / متابعة'>('بانتظار القرار');
+  const [viewingRating, setViewingRating] = useState<number>(4);
+  const [decisionNotes, setDecisionNotes] = useState<string>('');
+  const [extraViewingInfo, setExtraViewingInfo] = useState<string>('');
+  const [previousViewings, setPreviousViewings] = useState<Array<{ id: string; date: string; status: string; outcome: string; rating?: number; decisionNote?: string }>>([]);
+
   const [hydrated, setHydrated] = useState(false);
   const [apiContacts, setApiContacts] = useState<HatifContact[]>([]);
   const [apiProperties, setApiProperties] = useState<PropertyItem[]>([]);
@@ -405,7 +413,102 @@ export default function PropertyViewingPage() {
   const qrImageUrl = validMapsUrl
     ? `https://api.qrserver.com/v1/create-qr-code/?size=160x160&margin=4&data=${encodeURIComponent(validMapsUrl)}`
     : '';
-  return (
+  
+      {/* قائمة المعاينات السابقة */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3" dir="rtl">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-bold text-slate-900">قائمة المعاينات السابقة</h3>
+          <button
+            type="button"
+            onClick={() =>
+              setPreviousViewings((prev) => [
+                {
+                  id: String(Date.now()),
+                  date: new Date().toISOString().slice(0, 10),
+                  status: postDecisionStatus,
+                  outcome: extraViewingInfo.trim() || decisionNotes.trim() || `تقييم ${viewingRating}/5 — ${postDecisionStatus}`,
+                  rating: viewingRating,
+                  decisionNote: decisionNotes.trim(),
+                },
+                ...prev,
+              ])
+            }
+            className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+          >
+            إضافة المعاينة الحالية إلى السجل
+          </button>
+        </div>
+        {previousViewings.length === 0 ? (
+          <p className="text-xs text-slate-500">لا توجد معاينات سابقة مسجلة بعد لهذا العميل أو العقار.</p>
+        ) : (
+          <div className="divide-y divide-slate-100 text-xs">
+            {previousViewings.map((item) => (
+              <div key={item.id} className="py-2 flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-slate-700">{item.date}</span>
+                <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-amber-800 border border-amber-200">{item.status}</span>
+                <span className="text-slate-600 flex-1 min-w-[180px]">{item.outcome}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* ما بعد المعاينة والقرار + معلومات إضافية للمعاينة */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3" dir="rtl">
+        <h3 className="text-sm font-bold text-slate-900">ما بعد المعاينة والقرار</h3>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+          <label className="block space-y-1">
+            <span className="font-semibold text-slate-700">حالة القرار</span>
+            <select
+              value={postDecisionStatus}
+              onChange={(e) => setPostDecisionStatus(e.target.value as typeof postDecisionStatus)}
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-slate-900"
+            >
+              <option value="بانتظار القرار">بانتظار القرار</option>
+              <option value="مهتم / جاد">مهتم / جاد</option>
+              <option value="تم الحجز / الاتفاق">تم الحجز / الاتفاق</option>
+              <option value="مرفوض / غير مناسب">مرفوض / غير مناسب</option>
+              <option value="تأجيل / متابعة">تأجيل / متابعة</option>
+            </select>
+          </label>
+          <label className="block space-y-1">
+            <span className="font-semibold text-slate-700">تقييم المعاينة (1 - 5)</span>
+            <select
+              value={viewingRating}
+              onChange={(e) => setViewingRating(Number(e.target.value))}
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-slate-900"
+            >
+              <option value={5}>5 / 5 — ممتاز جداً</option>
+              <option value={4}>4 / 5 — جيد جداً</option>
+              <option value={3}>3 / 5 — مقبول / متوسط</option>
+              <option value={2}>2 / 5 — ضعيف</option>
+              <option value={1}>1 / 5 — غير مناسب</option>
+            </select>
+          </label>
+        </div>
+        <label className="block space-y-1 text-xs">
+          <span className="font-semibold text-slate-700">ملاحظات القرار</span>
+          <textarea
+            rows={2}
+            value={decisionNotes}
+            onChange={(e) => setDecisionNotes(e.target.value)}
+            placeholder="اذكر تفاصيل قرار العميل أو شروط التفاوض أو سبب الرفض..."
+            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-slate-900"
+          />
+        </label>
+        <label className="block space-y-1 text-xs">
+          <span className="font-semibold text-slate-700">معلومات إضافية للمعاينة</span>
+          <textarea
+            rows={3}
+            value={extraViewingInfo}
+            onChange={(e) => setExtraViewingInfo(e.target.value)}
+            placeholder="تفاصيل المكالمة أو الملاحظات الميدانية كما وردت في هاتف..."
+            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-slate-900"
+          />
+        </label>
+      </section>
+
+return (
     <div dir="rtl" className="min-h-screen space-y-6 pb-12">
       <style>{`
         @media print {
