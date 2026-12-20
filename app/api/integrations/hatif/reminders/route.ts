@@ -29,14 +29,7 @@ function isStaffOrEscalation(row: { created_by_name?: string | null; title?: str
   return false;
 }
 
-function resolveEmployeePhone(assignedName: string | null | undefined, fallbackPhone: string, fallbackName: string) {
-  const n = (assignedName || '').toLowerCase();
-  if (n.includes('أرجوان') || n.includes('orjwan')) {
-    return { name: 'Orjwan', phone: '966549089049' };
-  }
-  if (n.includes('mohammed') || n.includes('محمد')) {
-    return { name: 'Mohammed', phone: '966530656998' };
-  }
+function resolveEmployeePhone(_assignedName: string | null | undefined, fallbackPhone: string, fallbackName: string) {
   return { name: fallbackName, phone: fallbackPhone };
 }
 
