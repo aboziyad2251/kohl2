@@ -1,5 +1,14 @@
 import { adminClient } from '@/lib/portal/server';
 import { sendHatifWhatsAppTemplate, sendHatifWhatsAppText } from '@/lib/integrations/hatif';
+import {
+  detectAppointmentIntentFromText,
+  handleCustomerAppointmentReply,
+  handleOwnerAppointmentCommand,
+  initiateAppointmentRequest,
+  isAppointmentFlowEnabled,
+  type AppointmentType,
+  type ClientTier,
+} from '@/lib/integrations/hatifAppointmentFlow';
 
 const FOUR_HOURS_MS = 4 * 60 * 60 * 1000;
 const DEDUP_RECENT_AI_MS = 90 * 1000;
@@ -123,6 +132,13 @@ interface AiRoutingDecision {
     phone: string | null;
   };
   customer_reply: string;
+  appointment_request?: {
+    detected?: boolean;
+    type?: AppointmentType | 'UNSPECIFIED';
+    client_tier?: ClientTier;
+    summary_ar?: string;
+    property_hint?: string;
+  };
   employee_reminder: string;
 }
 
@@ -407,7 +423,14 @@ export async function runHatifAiResponder(params: {
       'Otherwise, if the customer has a clear property search request or general question about Kohl Real Estate, use action = "reply_only" (and leave employee_reminder as empty string "").',
       '',
       'OUTPUT FORMAT (VALID JSON ONLY):',
-      '{"status":"active","action":"ignore|reply_only|escalate_and_reply","assigned_employee":{"name":"Orjwan|Mohammed|null","phone":null},"customer_reply":"...","employee_reminder":"..."}',
+          'APPOINTMENT / SITE-VISIT DETECTION RULES (TRIGGER ONLY WHEN CUSTOMER REQUESTS OR HINTS):',
+    '- Set appointment_request.detected = true ONLY if the customer explicitly requests or hints at a meeting (virtual/online or in-office) or a property site visit/viewing.',
+    '- NEVER set detected = true for routine price inquiries or greetings.',
+    '- type: "VIRTUAL" (online/Zoom/remote), "OFFICE" (office/in-person negotiation), "SITE_VISIT" (viewing/inspecting property), or "UNSPECIFIED" (hinted at meeting/seeing without specifying type).',
+    '- client_tier: "A" (investors/owners/virtual qualification), "B" (high-value/negotiation/office), "C" (qualified buyer/tenant requesting site visit).',
+    '- NEVER promise a specific day or time in customer_reply; the scheduling engine handles owner approval first.',
+    '',
+    '{"status":"active","action":"ignore|reply_only|escalate_and_reply","assigned_employee":{"name":"Orjwan|Mohammed|null","phone":null},"customer_reply":"...","employee_reminder":"...","appointment_request":{"detected":false,"type":"VIRTUAL|OFFICE|SITE_VISIT|UNSPECIFIED","client_tier":"A|B|C","summary_ar":"","property_hint":""}}',
       '',
       trainingExamples
         ? `EXISTING KOHL CRM TRAINING EXAMPLES (mirror this Saudi Arabic tone & accuracy; never copy old prices if different from Available properties below):\n${trainingExamples}\n`
@@ -496,6 +519,44 @@ export async function runHatifAiResponder(params: {
         }
         if (normalizeText(a.notes) === normReply) {
           return { status: 'active', action: 'ignore', reason: 'pre_send_aborted_identical_text' };
+        }
+      }
+    }
+
+    const canSendLiveCheck =
+      (process.env.HATIF_AUTO_REPLY_ENABLED === 'true' || isWhitelistedTestNumber(params.phone)) &&
+      Boolean(params.phone);
+
+    if (isAppointmentFlowEnabled()) {
+      const aiAppt = decision.appointment_request;
+      const fallbackAppt = detectAppointmentIntentFromText(params.notes);
+      const apptDetected = Boolean(aiAppt?.detected) || (aiAppt?.detected !== false && fallbackAppt.detected);
+      if (apptDetected) {
+        const rawType = aiAppt?.type && aiAppt.type !== 'UNSPECIFIED' ? aiAppt.type : fallbackAppt.type;
+        const validType: AppointmentType | 'UNSPECIFIED' =
+          rawType === 'VIRTUAL' || rawType === 'OFFICE' || rawType === 'SITE_VISIT' ? rawType : 'UNSPECIFIED';
+        const validTier: ClientTier =
+          aiAppt?.client_tier === 'A' || aiAppt?.client_tier === 'B' || aiAppt?.client_tier === 'C'
+            ? aiAppt.client_tier
+            : fallbackAppt.client_tier;
+
+        const initRes = await initiateAppointmentRequest({
+          client,
+          leadId: params.leadId,
+          leadName: params.leadName,
+          phone: params.phone,
+          notes: params.notes,
+          canSendLive: canSendLiveCheck,
+          intent: {
+            detected: true,
+            type: validType,
+            client_tier: validTier,
+            summary_ar: (aiAppt?.summary_ar || fallbackAppt.summary_ar || params.notes).slice(0, 220),
+            property_hint: (aiAppt?.property_hint || '').slice(0, 150),
+          },
+        });
+        if (initRes.handled) {
+          return initRes;
         }
       }
     }

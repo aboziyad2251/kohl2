@@ -98,7 +98,13 @@ export async function runHatifAutoMatch(params: {
   phone?: string;
   kind?: string;
 }) {
-  await runHatifAiResponder(params).catch((err) => console.error('hatifAiResponder error:', err));
+  const aiRes = await runHatifAiResponder(params).catch((err) => {
+    console.error('hatifAiResponder error:', err);
+    return null;
+  });
+  if (aiRes && typeof aiRes === 'object' && 'appointmentFlow' in aiRes && (aiRes as { appointmentFlow?: boolean }).appointmentFlow) {
+    return { matched: 0, skipped: 'handled_by_appointment_flow' };
+  }
   const intent = parseHatifIntent(params.notes);
   if (intent.isMediaOnly || intent.isNegotiationOrFollowup) {
     return { matched: 0, skipped: 'non_inquiry_message' };
