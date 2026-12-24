@@ -24,6 +24,10 @@ const AUTOMATED_ACTORS = [
   'توجيه ذكي · هاتف AI',
   'المساعد الصوتي · Voice AI',
   'تذكير متابعة · هاتف AI',
+  'منسّق المواعيد · هاتف AI',
+  'جسر المكالمات الفائتة · هاتف',
+  'تنبيه مكالمة فائتة · هاتف',
+  'رادار الوعود · هاتف AI',
 ];
 
 // Layer-1 in-memory mutex to block simultaneous webhook retries / burst messages per lead
@@ -69,7 +73,7 @@ function isWhitelistedTestNumber(phone?: string | null): boolean {
 }
 
 export interface ShiftEmployee {
-  name: 'Orjwan' | 'Mohammed';
+  name: string;
   crmName: string;
   employeeId: string | null;
   phone: string;
@@ -111,6 +115,30 @@ export function getRiyadhScheduleState(now: Date = new Date()): {
       },
     };
   }
+  const delegatePhone = cleanDigits(process.env.HATIF_VACATION_DELEGATE_PHONE || '');
+  if (delegatePhone.length >= 9) {
+    const normDelegate = delegatePhone.startsWith('05') ? '966' + delegatePhone.slice(1) : delegatePhone;
+    const isOrjwan = normDelegate.endsWith('549089049');
+    const isSalim = normDelegate.endsWith('555500302');
+    const delegateName =
+      (process.env.HATIF_VACATION_DELEGATE_NAME || '').trim() ||
+      (isOrjwan ? 'Orjwan' : isSalim ? 'Salim' : 'Delegate');
+    const delegateCrmName =
+      (process.env.HATIF_VACATION_DELEGATE_CRM_NAME || '').trim() ||
+      (isOrjwan ? 'أرجوان إبراهيم سخاخني' : isSalim ? 'سالم' : delegateName);
+    return {
+      active: true,
+      weekday,
+      hour,
+      shift: {
+        name: delegateName,
+        crmName: delegateCrmName,
+        employeeId: isOrjwan ? '78179426-a303-4aea-9563-640606b51cb2' : null,
+        phone: normDelegate,
+      },
+    };
+  }
+
   return {
     active: true,
     weekday,
